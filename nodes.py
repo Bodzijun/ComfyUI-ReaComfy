@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import shutil
 import sys
 import time
@@ -2215,7 +2216,7 @@ class ReaperOutput:
 
 
 class ReaperTextInput:
-    DESCRIPTION = "Reads text from the current REAPER manifest. Inputs: field (text, lyrics, chords or arrangement), optional prefix_text and refresh_token. Output: STRING text."
+    DESCRIPTION = "Reads text from the current REAPER manifest. Inputs: field (text, lyrics, chords, arrangement or arrangement_sections), optional prefix_text and refresh_token. arrangement returns one comma-separated style line (instruments only, no section markers) for the YuE2 style input; arrangement_sections returns the raw per-section plan. Output: STRING text."
     """Read lyrics/text prepared by a REAPER action as a STRING output."""
 
     @classmethod
@@ -2224,7 +2225,7 @@ class ReaperTextInput:
             "required": {},
             "optional": {
                 "field": (
-                    ["text", "lyrics", "chords", "arrangement"],
+                    ["text", "lyrics", "chords", "arrangement", "arrangement_sections"],
                     {"default": "text"},
                 ),
                 "prefix_text": ("STRING", {"multiline": True, "default": ""}),
@@ -2271,6 +2272,7 @@ class ReaperTextInput:
             "lyrics": "lyrics_text",
             "chords": "chords_text",
             "arrangement": "arrangement_text",
+            "arrangement_sections": "arrangement_text",
         }
         selected_key = field_map.get(field, "text")
         text = str(data.get(selected_key, "") or "")
@@ -2280,7 +2282,7 @@ class ReaperTextInput:
                 text = str(data.get("chords", data.get("text", "")) or "")
             elif field == "lyrics" and source == "regions":
                 text = str(data.get("text", "") or "")
-            elif field == "arrangement" and source == "arrangement":
+            elif field in ("arrangement", "arrangement_sections") and source == "arrangement":
                 text = str(data.get("text", "") or "")
         text_path = (
             data.get("lyrics_text_path") if field == "lyrics" else data.get("text_path")
@@ -2291,11 +2293,37 @@ class ReaperTextInput:
                 raise FileNotFoundError(f"REAPER text file not found: {path}")
             text = path.read_text(encoding="utf-8-sig")
         prefix_text = str(prefix_text or "").strip()
+        if field == "arrangement":
+            # YuE2 puts the style under [Tags] right before [Lyrics]. A
+            # multi-line plan with [Intro]/[Verse] headers reads as lyrics there,
+            # so the model sings part names ("guitar", "soft pad"). Hand it one
+            # description line with the instruments only.
+            parts = [prefix_text] if prefix_text else []
+            parts.extend(arrangement_style_terms(text))
+            return (", ".join(parts),)
         if prefix_text and text.strip():
             text = prefix_text + "\n\n" + text
         elif prefix_text:
             text = prefix_text
         return (text,)
+
+
+def arrangement_style_terms(text):
+    """Unique instrument names from a per-section arrangement plan, in order.
+
+    Section headers ([Intro], [Verse] ...) are dropped, 'Strings: Legato solo'
+    becomes 'strings legato solo' and duplicates across sections are skipped.
+    """
+    terms = []
+    seen = set()
+    for raw in str(text or "").splitlines():
+        line = re.sub(r"\[[^\]]*\]", " ", raw)
+        for piece in re.split(r"[,;]", line):
+            term = " ".join(piece.replace(":", " ").split()).strip(" -.").lower()
+            if term and term not in seen:
+                seen.add(term)
+                terms.append(term)
+    return terms
 
 
 class ReaperMidiToScore:

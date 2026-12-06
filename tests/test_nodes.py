@@ -695,3 +695,17 @@ def test_audio_inpaint_leaves_clean_audio_and_scales_with_strength(nodes):
     assert np.allclose(half - dirty, (full - dirty) * 0.5, atol=1e-5)
     removed, _ = _inpaint(nodes, dirty, output="removed")
     assert np.allclose(removed, dirty - full, atol=1e-5)
+
+
+def test_arrangement_becomes_one_style_line(nodes, tmp_path, monkeypatch):
+    # A per-section plan under YuE2's [Tags] read as lyrics: the model sang
+    # "guitar, soft pad". The style output must be one line, no section tags.
+    plan = "[Intro]\nGuitar\nsoft pad\nBass\n\n[Chorus]\nGuitar\nLead Synth\nStrings: Legato solo\nDrums: fill"
+    monkeypatch.setattr(nodes, "request_data", lambda: {"arrangement_text": plan})
+    node = nodes.ReaperTextInput()
+    (style,) = node.load(field="arrangement", prefix_text="downtempo, slow uplifting")
+    assert style == ("downtempo, slow uplifting, guitar, soft pad, bass, lead synth, "
+                     "strings legato solo, drums fill")
+    assert "\n" not in style and "[" not in style
+    (raw,) = node.load(field="arrangement_sections")
+    assert raw == plan
