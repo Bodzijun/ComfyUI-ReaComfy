@@ -2347,7 +2347,7 @@ def arrangement_style_terms(text):
 
 
 class ReaperMidiToScore:
-    DESCRIPTION = "Converts REAPER MIDI into a YuE2 ABC score. Inputs: mode, vocal_track, instrument_track, optional comma-separated instrument_tracks, score_abc and settings. Output: score_abc STRING."
+    DESCRIPTION = "Converts REAPER MIDI into a YuE2 ABC score. Inputs: mode, vocal_track, instrument_track, optional comma-separated instrument_tracks, score_abc and settings. Keep without_sections on when lyrics should be laid along the melody. When the REAPER export has no MIDI it outputs an empty score, so REAPER Chords -> ABC can fall back to a chord-only score. Output: score_abc STRING."
     """Convert a MIDI file prepared by REAPER into YuE2 score and lyrics strings."""
 
     @classmethod
@@ -2362,7 +2362,13 @@ class ReaperMidiToScore:
             },
             "optional": {
                 "score_abc": ("STRING", {"multiline": True, "default": ""}),
-                "without_sections": ("BOOLEAN", {"default": False}),
+                "without_sections": (
+                    "BOOLEAN",
+                    {
+                        "default": True,
+                        "tooltip": "On: a bare tune, and YuE2 Generate Song lays the lyrics along the melody phrases. Off: the score keeps the REAPER region names as sections, and YuE2 then sings it as it is without placing the lyrics on the notes.",
+                    },
+                ),
                 "instrument_tracks": ("STRING", {"default": "", "multiline": False}),
                 "refresh_token": ("STRING", {"default": ""}),
             },
@@ -2373,13 +2379,18 @@ class ReaperMidiToScore:
     FUNCTION = "load"
     CATEGORY = "REAPER AI/YuE2"
 
+    @classmethod
+    def IS_CHANGED(cls, refresh_token="", **_kwargs):
+        """Re-run when REAPER publishes a new export."""
+        return ReaperTextInput.IS_CHANGED(field="midi", refresh_token=refresh_token)
+
     def load(
         self,
         mode,
         vocal_track,
         instrument_track,
         score_abc="",
-        without_sections=False,
+        without_sections=True,
         instrument_tracks="",
         refresh_token="",
     ):
@@ -2390,7 +2401,11 @@ class ReaperMidiToScore:
         lyrics_hint = str(data.get("lyrics_text", data.get("text", "")) or "")
         midi_raw = data.get("midi_path")
         if not midi_raw:
-            raise FileNotFoundError("REAPER MIDI input request has no midi_path")
+            print(
+                "[ReaComfy] REAPER export has no MIDI (tick 'MIDI score' in the "
+                "YuE2 tab to send a melody); passing an empty score on."
+            )
+            return ("",)
         source = Path(str(midi_raw)).expanduser()
         if not source.is_file():
             raise FileNotFoundError(f"REAPER MIDI file not found: {source}")
@@ -2737,7 +2752,7 @@ class ReaperTextOutput:
 
 
 class ReaperChordsToABC:
-    DESCRIPTION = "Merges REAPER chords into a YuE2 ABC score (e.g. from REAPER MIDI to YuE2 Score). Inputs: score_abc and chords: timed lines seconds|Chord (REAPER Text Input field chords_timed, placed by bar time) or plain/sectioned chord names (one per bar). Output: score_abc STRING."
+    DESCRIPTION = "Merges REAPER chords into a YuE2 ABC score (e.g. from REAPER MIDI to YuE2 Score). With an empty score it builds a chord-only score; with no chords it passes the score through; with neither it outputs an empty score so YuE2 writes its own. Inputs: score_abc and chords: timed lines seconds|Chord (REAPER Text Input field chords_timed, placed by bar time) or plain/sectioned chord names (one per bar). Output: score_abc STRING."
 
     @classmethod
     def INPUT_TYPES(cls):
@@ -2745,7 +2760,11 @@ class ReaperChordsToABC:
             "required": {
                 "score_abc": ("STRING", {"multiline": True}),
                 "chords": ("STRING", {"multiline": True}),
-            }
+            },
+            "optional": {
+                "bpm": ("INT", {"default": 92, "min": 1, "max": 300}),
+                "key": ("STRING", {"default": "C"}),
+            },
         }
 
     RETURN_TYPES = ("STRING",)
@@ -2753,8 +2772,12 @@ class ReaperChordsToABC:
     FUNCTION = "merge"
     CATEGORY = "REAPER AI/YuE2"
 
-    def merge(self, score_abc, chords):
+    def merge(self, score_abc, chords, bpm=92, key="C"):
         """Put REAPER chords on the bars of the vocal voice.
+
+        With no score (no MIDI melody sent) it builds a chord-only score from
+        the chords; with no chords it passes the score through unchanged; with
+        neither it returns an empty score, and YuE2 writes its own.
 
         'chords' is either timed ('seconds|Chord' per line, the REAPER
         'chords_timed' field) or plain/sectioned chord names. Timed chords are
@@ -2762,6 +2785,18 @@ class ReaperChordsToABC:
         Multi-bar rests (Z4) are expanded so every bar can carry its chord.
         """
         from fractions import Fraction
+
+        if not str(score_abc or "").strip():
+            if not str(chords or "").strip():
+                return ("",)
+            try:
+                return ReaperChordsOnlyToABC().build(
+                    chords, bpm=bpm, key=key, chords_timed=chords
+                )
+            except ValueError:
+                return ("",)
+        if not str(chords or "").strip():
+            return (str(score_abc),)
 
         to_chord = ReaperChordsOnlyToABC._chord
         timed, names = [], []

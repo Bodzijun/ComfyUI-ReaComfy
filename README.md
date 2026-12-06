@@ -202,6 +202,12 @@ include it; with only those installed, `REAPER Score Output` still saves the
 `.abc` and lyrics, and REAPER imports them as text items without MIDI.
 Install or update the pack through ComfyUI-Manager, then restart ComfyUI.
 
+`example_workflows/reaper_yue2_song.json` is one YuE2 song graph for every
+case: what you export from REAPER decides the scenario. Lyrics and chords
+give a chord-only score on your bars and regions; a MIDI melody is sung with
+the lyrics laid along it; with neither, YuE2 writes its own score; with no
+lyrics it is an instrumental.
+
 `REAPER Input` reads `reaper_to_comfy.json` and returns an AUDIO object. It invalidates its ComfyUI cache when the REAPER manifest changes, so a new source file is processed on the next queue. `REAPER Text Input` can select the generic text, lyrics, chords, or arrangement field from a combined YuE2 manifest.
 `REAPER Reference Input` reads the separate `reference_path` written by ReaComfy's **Send reference audio** action and returns it as AUDIO for reference-based processing.
 `REAPER Output` writes an audio file and `comfy_to_reaper.json` for REAPER to

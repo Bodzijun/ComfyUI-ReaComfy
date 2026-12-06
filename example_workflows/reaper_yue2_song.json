@@ -1,0 +1,707 @@
+{
+  "id": "10511ca0-9232-44c1-8548-8aa175429f75",
+  "revision": 0,
+  "last_node_id": 22,
+  "last_link_id": 30,
+  "nodes": [
+    {
+      "id": 1,
+      "type": "YuE2GenerateSong",
+      "pos": [
+        820,
+        -200
+      ],
+      "size": [
+        400,
+        380
+      ],
+      "flags": {},
+      "order": 8,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "options",
+          "shape": 7,
+          "type": "YUE2_OPTIONS",
+          "link": 1
+        },
+        {
+          "name": "lora",
+          "shape": 7,
+          "type": "YUE2_LORA",
+          "link": null
+        },
+        {
+          "color_off": "#f2c94c",
+          "color_on": "#f2c94c",
+          "name": "style",
+          "type": "STRING",
+          "link": 9,
+          "widget": {
+            "name": "style"
+          }
+        },
+        {
+          "color_off": "#f2c94c",
+          "color_on": "#f2c94c",
+          "name": "lyrics",
+          "type": "STRING",
+          "link": 10,
+          "widget": {
+            "name": "lyrics"
+          }
+        },
+        {
+          "color_off": "#f2c94c",
+          "color_on": "#f2c94c",
+          "name": "score_abc",
+          "shape": 7,
+          "type": "STRING",
+          "link": 30,
+          "widget": {
+            "name": "score_abc"
+          }
+        }
+      ],
+      "outputs": [
+        {
+          "color_off": "#22c55e",
+          "color_on": "#22c55e",
+          "name": "audio",
+          "type": "AUDIO",
+          "links": [
+            6
+          ]
+        },
+        {
+          "color_off": "#f2c94c",
+          "color_on": "#f2c94c",
+          "name": "score_abc",
+          "type": "STRING",
+          "links": [
+            8
+          ]
+        },
+        {
+          "color_off": "#f2c94c",
+          "color_on": "#f2c94c",
+          "name": "generation_info",
+          "type": "STRING",
+          "links": null
+        }
+      ],
+      "properties": {
+        "cnr_id": "yue2-comfyui",
+        "ver": "dcd7a18e3e8840fce814823122c6ea91853a25ef",
+        "Node name for S&R": "YuE2GenerateSong"
+      },
+      "widgets_values": [
+        "English, warm piano pop, expressive female voice, acoustic piano, rounded bass and light drums, unhurried phrasing, 88 BPM",
+        "custom",
+        348212437108839,
+        "randomize",
+        ""
+      ],
+      "widgets_values_named": {
+        "style": "English, warm piano pop, expressive female voice, acoustic piano, rounded bass and light drums, unhurried phrasing, 88 BPM",
+        "lyrics": "custom",
+        "seed": 348212437108839,
+        "control_after_generate": "randomize",
+        "score_abc": ""
+      }
+    },
+    {
+      "id": 2,
+      "type": "YuE2Options",
+      "pos": [
+        500,
+        -320
+      ],
+      "size": [
+        277.015625,
+        646
+      ],
+      "flags": {},
+      "order": 0,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "options",
+          "type": "YUE2_OPTIONS",
+          "links": [
+            1
+          ]
+        }
+      ],
+      "properties": {
+        "cnr_id": "yue2-comfyui",
+        "ver": "dcd7a18e3e8840fce814823122c6ea91853a25ef",
+        "Node name for S&R": "YuE2Options"
+      },
+      "widgets_values": [
+        "full",
+        0,
+        false,
+        0,
+        "standard",
+        "auto",
+        "sdpa",
+        "auto",
+        "bf16",
+        32,
+        0.7,
+        0.9,
+        30,
+        1,
+        0.01,
+        100,
+        1.2,
+        "auto",
+        0,
+        false,
+        false,
+        "auto"
+      ],
+      "widgets_values_named": {
+        "cot": "full",
+        "max_seconds": 0,
+        "keep_model_loaded": false,
+        "cfg_scale": 0,
+        "vae": "standard",
+        "device": "auto",
+        "attention_backend": "sdpa",
+        "download": "auto",
+        "quantization": "bf16",
+        "ode_steps": 32,
+        "abc_temperature": 0.7,
+        "abc_top_p": 0.9,
+        "abc_top_k": 30,
+        "temperature": 1,
+        "top_p": 0.01,
+        "top_k": 100,
+        "repetition_penalty": 1.2,
+        "offload": "auto",
+        "transpose": 0,
+        "vocals_only": false,
+        "low_vram": false,
+        "checkpoint": "auto"
+      }
+    },
+    {
+      "id": 6,
+      "type": "REAPERTextInput",
+      "pos": [
+        -500,
+        -200
+      ],
+      "size": [
+        400,
+        200
+      ],
+      "flags": {},
+      "order": 1,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "color_off": "#f2c94c",
+          "color_on": "#f2c94c",
+          "name": "text",
+          "type": "STRING",
+          "links": [
+            10
+          ]
+        }
+      ],
+      "properties": {
+        "cnr_id": "comfyui-reacomfy",
+        "ver": "unknown",
+        "Node name for S&R": "REAPERTextInput"
+      },
+      "widgets_values": [
+        "lyrics",
+        "",
+        ""
+      ],
+      "widgets_values_named": {
+        "field": "lyrics",
+        "prefix_text": "",
+        "refresh_token": ""
+      },
+      "title": "Lyrics (REAPER regions/items)"
+    },
+    {
+      "id": 8,
+      "type": "REAPERTextInput",
+      "pos": [
+        -500,
+        40
+      ],
+      "size": [
+        400,
+        200
+      ],
+      "flags": {},
+      "order": 2,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "color_off": "#f2c94c",
+          "color_on": "#f2c94c",
+          "name": "text",
+          "type": "STRING",
+          "links": [
+            9
+          ]
+        }
+      ],
+      "properties": {
+        "cnr_id": "comfyui-reacomfy",
+        "ver": "unknown",
+        "Node name for S&R": "REAPERTextInput"
+      },
+      "widgets_values": [
+        "arrangement",
+        "english, female voice, trip-hop",
+        ""
+      ],
+      "widgets_values_named": {
+        "field": "arrangement",
+        "prefix_text": "trip-hop, english, female voice.",
+        "refresh_token": ""
+      },
+      "title": "Style = song style prefix + instruments from REAPER"
+    },
+    {
+      "id": 10,
+      "type": "REAPEROutput",
+      "pos": [
+        1300,
+        -200
+      ],
+      "size": [
+        270,
+        106
+      ],
+      "flags": {},
+      "order": 9,
+      "mode": 0,
+      "inputs": [
+        {
+          "color_off": "#22c55e",
+          "color_on": "#22c55e",
+          "name": "audio",
+          "type": "AUDIO",
+          "link": 6
+        }
+      ],
+      "outputs": [
+        {
+          "color_off": "#f2c94c",
+          "color_on": "#f2c94c",
+          "name": "manifest_path",
+          "type": "STRING",
+          "links": null
+        }
+      ],
+      "properties": {
+        "cnr_id": "comfyui-reacomfy",
+        "ver": "unknown",
+        "Node name for S&R": "REAPEROutput"
+      },
+      "widgets_values": [
+        "ComfyUI result",
+        false,
+        "48000"
+      ],
+      "widgets_values_named": {
+        "label": "ComfyUI result",
+        "resample_output": false,
+        "output_sample_rate": "48000"
+      },
+      "title": "Back to REAPER: audio"
+    },
+    {
+      "id": 12,
+      "type": "REAPERScoreOutput",
+      "pos": [
+        1300,
+        -40
+      ],
+      "size": [
+        280.609375,
+        298
+      ],
+      "flags": {},
+      "order": 10,
+      "mode": 0,
+      "inputs": [
+        {
+          "color_off": "#f2c94c",
+          "color_on": "#f2c94c",
+          "name": "score_abc",
+          "type": "STRING",
+          "widget": {
+            "name": "score_abc"
+          },
+          "link": 8
+        }
+      ],
+      "outputs": [
+        {
+          "color_off": "#f2c94c",
+          "color_on": "#f2c94c",
+          "name": "abc_path",
+          "type": "STRING",
+          "links": null
+        },
+        {
+          "color_off": "#f2c94c",
+          "color_on": "#f2c94c",
+          "name": "midi_path",
+          "type": "STRING",
+          "links": null
+        },
+        {
+          "color_off": "#f2c94c",
+          "color_on": "#f2c94c",
+          "name": "manifest_path",
+          "type": "STRING",
+          "links": null
+        }
+      ],
+      "properties": {
+        "cnr_id": "comfyui-reacomfy",
+        "ver": "unknown",
+        "Node name for S&R": "REAPERScoreOutput"
+      },
+      "widgets_values": [
+        "",
+        "custom",
+        "YuE2 score",
+        true
+      ],
+      "widgets_values_named": {
+        "score_abc": "",
+        "lyrics": "custom",
+        "label": "YuE2 score",
+        "export_midi": true
+      },
+      "title": "Back to REAPER: score (bypass if not needed)"
+    },
+    {
+      "id": 17,
+      "type": "REAPERMidiToScore",
+      "pos": [
+        0,
+        -200
+      ],
+      "size": [
+        400,
+        232
+      ],
+      "flags": {},
+      "order": 4,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "color_off": "#f2c94c",
+          "color_on": "#f2c94c",
+          "name": "score_abc",
+          "type": "STRING",
+          "links": [
+            21
+          ]
+        }
+      ],
+      "properties": {
+        "cnr_id": "comfyui-reacomfy",
+        "ver": "unknown",
+        "Node name for S&R": "REAPERMidiToScore"
+      },
+      "widgets_values": [
+        "full",
+        "auto",
+        "auto",
+        "",
+        true,
+        "",
+        ""
+      ],
+      "widgets_values_named": {
+        "mode": "full",
+        "vocal_track": "auto",
+        "instrument_track": "auto",
+        "score_abc": "",
+        "without_sections": false,
+        "instrument_tracks": "",
+        "refresh_token": ""
+      },
+      "title": "MIDI melody → score (empty if no MIDI sent)"
+    },
+    {
+      "id": 18,
+      "type": "REAPERChordsToABC",
+      "pos": [
+        0,
+        120
+      ],
+      "size": [
+        400,
+        200
+      ],
+      "flags": {},
+      "order": 7,
+      "mode": 0,
+      "inputs": [
+        {
+          "color_off": "#f2c94c",
+          "color_on": "#f2c94c",
+          "name": "score_abc",
+          "type": "STRING",
+          "widget": {
+            "name": "score_abc"
+          },
+          "link": 21
+        },
+        {
+          "color_off": "#f2c94c",
+          "color_on": "#f2c94c",
+          "name": "chords",
+          "type": "STRING",
+          "widget": {
+            "name": "chords"
+          },
+          "link": 29
+        }
+      ],
+      "outputs": [
+        {
+          "color_off": "#f2c94c",
+          "color_on": "#f2c94c",
+          "name": "score_abc",
+          "type": "STRING",
+          "links": [
+            30
+          ]
+        }
+      ],
+      "properties": {
+        "cnr_id": "comfyui-reacomfy",
+        "ver": "unknown",
+        "Node name for S&R": "REAPERChordsToABC"
+      },
+      "widgets_values": [
+        "",
+        "",
+        92,
+        "C"
+      ],
+      "widgets_values_named": {
+        "score_abc": "",
+        "chords": ""
+      },
+      "title": "Chords → score (chord-only if no MIDI)"
+    },
+    {
+      "id": 21,
+      "type": "REAPERTextInput",
+      "pos": [
+        -500,
+        280
+      ],
+      "size": [
+        400,
+        200
+      ],
+      "flags": {},
+      "order": 5,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "color_off": "#f2c94c",
+          "color_on": "#f2c94c",
+          "name": "text",
+          "type": "STRING",
+          "links": [
+            29
+          ]
+        }
+      ],
+      "properties": {
+        "cnr_id": "comfyui-reacomfy",
+        "ver": "unknown",
+        "Node name for S&R": "REAPERTextInput"
+      },
+      "widgets_values": [
+        "chords_timed",
+        "",
+        ""
+      ],
+      "widgets_values_named": {
+        "field": "chords_timed",
+        "prefix_text": "",
+        "refresh_token": ""
+      },
+      "title": "Chords with timing (REAPER)"
+    },
+    {
+      "id": 22,
+      "type": "Note",
+      "pos": [
+        -500,
+        -760
+      ],
+      "size": [
+        900,
+        420
+      ],
+      "flags": {},
+      "order": 0,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [],
+      "properties": {},
+      "widgets_values": [
+        "ReaComfy · YuE2 song from REAPER\n\nOne graph for every case. What you tick in REAPER (Launcher → YuE2 / Music → Export YuE2 sources) decides the scenario, nothing to rewire:\n\n• Lyrics + chords → chord-only score on your bars and regions, vocal improvised over it.\n• Lyrics + MIDI melody (+ chords) → the voice sings your melody, lyrics laid along it.\n• MIDI only → melody with chords guessed by YuE2.\n• Nothing but lyrics/style → YuE2 writes its own score.\n• No lyrics → instrumental.\n\nKeep cot = full in YuE2 Options when chords are in the score, melody when there are none.\nStyle: write the song style in the Style node's prefix_text (genre, language, voice). Instruments come from the REAPER Arrangement folder.\n\nBypass (Ctrl+B) the 'Back to REAPER: score' node if you only want audio. In REAPER: Import audio result / Import Score + ABC + Lyrics."
+      ],
+      "color": "#432",
+      "bgcolor": "#653"
+    }
+  ],
+  "links": [
+    [
+      1,
+      2,
+      0,
+      1,
+      0,
+      "YUE2_OPTIONS"
+    ],
+    [
+      6,
+      1,
+      0,
+      10,
+      0,
+      "AUDIO"
+    ],
+    [
+      8,
+      1,
+      1,
+      12,
+      0,
+      "STRING"
+    ],
+    [
+      9,
+      8,
+      0,
+      1,
+      2,
+      "STRING"
+    ],
+    [
+      10,
+      6,
+      0,
+      1,
+      3,
+      "STRING"
+    ],
+    [
+      21,
+      17,
+      0,
+      18,
+      0,
+      "STRING"
+    ],
+    [
+      29,
+      21,
+      0,
+      18,
+      1,
+      "STRING"
+    ],
+    [
+      30,
+      18,
+      0,
+      1,
+      4,
+      "STRING"
+    ]
+  ],
+  "groups": [
+    {
+      "id": 1,
+      "title": "1 · Sources from REAPER",
+      "bounding": [
+        -520,
+        -280,
+        440,
+        780
+      ],
+      "color": "#3f789e",
+      "flags": {}
+    },
+    {
+      "id": 2,
+      "title": "2 · Score (automatic: MIDI melody and/or chords)",
+      "bounding": [
+        -20,
+        -280,
+        440,
+        640
+      ],
+      "color": "#8A8",
+      "flags": {}
+    },
+    {
+      "id": 3,
+      "title": "3 · Generate",
+      "bounding": [
+        480,
+        -400,
+        760,
+        760
+      ],
+      "color": "#a1309b",
+      "flags": {}
+    },
+    {
+      "id": 4,
+      "title": "4 · Back to REAPER",
+      "bounding": [
+        1280,
+        -280,
+        340,
+        600
+      ],
+      "color": "#b06634",
+      "flags": {}
+    }
+  ],
+  "config": {},
+  "extra": {
+    "ds": {
+      "scale": 0.65,
+      "offset": [
+        700,
+        900
+      ]
+    },
+    "frontendVersion": "1.59.6"
+  },
+  "version": 0.4,
+  "seed_widgets": {
+    "1": 2
+  }
+}

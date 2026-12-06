@@ -735,3 +735,18 @@ def test_chord_only_uses_reaper_timing_and_regions(nodes):
     verse, chorus = score.split("% verse")[1].split("% chorus")
     assert '"Fm"z16|"Eb"z16|' in verse
     assert '"Ab"z16|"Ab"z16|' in chorus
+
+
+def test_chords_to_abc_falls_back_without_midi(nodes):
+    merge = nodes.ReaperChordsToABC().merge
+    assert merge("", "") == ("",)
+    assert merge("X:1\nV: Vocal\nc16|", "") == ("X:1\nV: Vocal\nc16|",)
+    (score,) = merge("", "#bpm=60\n0|[Verse]\n0|Fm\n4|Eb")
+    assert '"Fm"z16|"Eb"z16|' in score
+
+
+def test_example_yue2_workflow_links_resolve():
+    wf = json.loads((ROOT / "example_workflows" / "reaper_yue2_song.json").read_text(encoding="utf-8"))
+    ids = {node["id"] for node in wf["nodes"]}
+    for link in wf["links"]:
+        assert link[1] in ids and link[3] in ids
