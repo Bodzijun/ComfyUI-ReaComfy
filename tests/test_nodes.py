@@ -709,3 +709,19 @@ def test_arrangement_becomes_one_style_line(nodes, tmp_path, monkeypatch):
     assert "\n" not in style and "[" not in style
     (raw,) = node.load(field="arrangement_sections")
     assert raw == plan
+
+
+def test_chords_merge_by_time_and_expands_rests(nodes):
+    score = "\n".join([
+        "X:1", "M:4/4", "L:1/16", "Q:1/4=120",
+        'V: Vocal clef=treble name="Vocal Melody"', 'V: Ins clef=treble name="Ins Melody"', "K:C",
+        "V: Vocal", "Z2|", "V: Ins", "Z2|",
+        "V: Vocal", '"Csus4"c16|d16|', "V: Ins", "Z2|",
+    ])
+    # 120 BPM, 4/4: one bar is 2 seconds. EbM must parse; Ab holds two bars.
+    timed = "0.0|Fm\n2.0|EbM\n4.0|AbM"
+    (merged,) = nodes.ReaperChordsToABC().merge(score, timed)
+    assert '"Fm"z16|"Eb"z16|' in merged
+    assert '"Ab"c16|"Ab"d16|' in merged
+    assert "Csus4" not in merged
+    assert merged.count("Z2|") == 2  # instrument voice untouched

@@ -2216,7 +2216,7 @@ class ReaperOutput:
 
 
 class ReaperTextInput:
-    DESCRIPTION = "Reads text from the current REAPER manifest. Inputs: field (text, lyrics, chords, arrangement or arrangement_sections), optional prefix_text and refresh_token. arrangement returns one comma-separated style line (instruments only, no section markers) for the YuE2 style input; arrangement_sections returns the raw per-section plan. Output: STRING text."
+    DESCRIPTION = "Reads text from the current REAPER manifest. Inputs: field (text, lyrics, chords, chords_timed, arrangement or arrangement_sections), optional prefix_text and refresh_token. arrangement returns one comma-separated style line (instruments only, no section markers) for the YuE2 style input; arrangement_sections returns the raw per-section plan. Output: STRING text."
     """Read lyrics/text prepared by a REAPER action as a STRING output."""
 
     @classmethod
@@ -2225,7 +2225,7 @@ class ReaperTextInput:
             "required": {},
             "optional": {
                 "field": (
-                    ["text", "lyrics", "chords", "arrangement", "arrangement_sections"],
+                    ["text", "lyrics", "chords", "chords_timed", "arrangement", "arrangement_sections"],
                     {"default": "text"},
                 ),
                 "prefix_text": ("STRING", {"multiline": True, "default": ""}),
@@ -2271,6 +2271,7 @@ class ReaperTextInput:
         field_map = {
             "lyrics": "lyrics_text",
             "chords": "chords_text",
+            "chords_timed": "chords_timed",
             "arrangement": "arrangement_text",
             "arrangement_sections": "arrangement_text",
         }
@@ -2298,6 +2299,7 @@ class ReaperTextInput:
             # multi-line plan with [Intro]/[Verse] headers reads as lyrics there,
             # so the model sings part names ("guitar", "soft pad"). Hand it one
             # description line with the instruments only.
+            prefix_text = prefix_text.rstrip(" ,;")
             parts = [prefix_text] if prefix_text else []
             parts.extend(arrangement_style_terms(text))
             return (", ".join(parts),)
@@ -2718,7 +2720,7 @@ class ReaperTextOutput:
 
 
 class ReaperChordsToABC:
-    DESCRIPTION = "Merges chord text into an existing YuE2 ABC score. Inputs: score_abc and chords. Output: score_abc STRING."
+    DESCRIPTION = "Merges REAPER chords into a YuE2 ABC score (e.g. from REAPER MIDI to YuE2 Score). Inputs: score_abc and chords: timed lines seconds|Chord (REAPER Text Input field chords_timed, placed by bar time) or plain/sectioned chord names (one per bar). Output: score_abc STRING."
 
     @classmethod
     def INPUT_TYPES(cls):
@@ -2735,34 +2737,78 @@ class ReaperChordsToABC:
     CATEGORY = "REAPER AI/YuE2"
 
     def merge(self, score_abc, chords):
-        names = []
+        """Put REAPER chords on the bars of the vocal voice.
+
+        'chords' is either timed ('seconds|Chord' per line, the REAPER
+        'chords_timed' field) or plain/sectioned chord names. Timed chords are
+        placed on the bar sounding at that time; plain names go one per bar.
+        Multi-bar rests (Z4) are expanded so every bar can carry its chord.
+        """
+        from fractions import Fraction
+
+        to_chord = ReaperChordsOnlyToABC._chord
+        timed, names = [], []
         for line in str(chords or "").splitlines():
-            value = line.split("|", 1)[-1].strip() if line.strip() else ""
-            for token in value.replace(",", " ").split():
-                token = token.strip("[](){}<>;:")
-                if token and __import__("re").match(
-                    r"^[A-Ga-g](?:#|b)?(?:m|min|maj|dim|aug|sus|add)?\d*(?:/[A-Ga-g](?:#|b)?)?$",
-                    token,
-                ):
-                    names.append(token)
-        output, active, index = [], False, 0
-        for line in str(score_abc).splitlines():
+            stamp = re.match(r"^\s*(\d+(?:\.\d+)?)\s*\|\s*(\S+)", line)
+            if stamp:
+                chord = to_chord(stamp.group(2))
+                if chord:
+                    timed.append((float(stamp.group(1)), chord))
+                continue
+            for token in re.split(r"[\s,|]+", re.sub(r"\[[^\]]*\]", " ", line)):
+                chord = to_chord(token)
+                if chord:
+                    names.append(chord)
+        timed.sort()
+        text = str(score_abc)
+        tempo = re.search(r"^Q:\s*(?:\d+/\d+\s*=\s*)?(\d+(?:\.\d+)?)", text, re.M)
+        meter = re.search(r"^M:\s*(\d+)/(\d+)", text, re.M)
+        unit = re.search(r"^L:\s*(\d+)/(\d+)", text, re.M)
+        bpm = float(tempo.group(1)) if tempo else 120.0
+        bar_len = Fraction(int(meter.group(1)), int(meter.group(2))) if meter else Fraction(1)
+        unit_len = Fraction(int(unit.group(1)), int(unit.group(2))) if unit else Fraction(1, 8)
+        bar_seconds = float(bar_len * 4) * 60.0 / bpm
+        rest_units = bar_len / unit_len
+        full_rest = "z" + (str(rest_units) if rest_units != 1 else "")
+
+        def chord_at(bar):
+            if timed:
+                start = bar * bar_seconds + 1e-3
+                current = None
+                for seconds, chord in timed:
+                    if seconds <= start:
+                        current = chord
+                    else:
+                        break
+                return current
+            return names[bar] if bar < len(names) else None
+
+        vocal = None
+        voice = None
+        bar = 0
+        output = []
+        for line in text.splitlines():
             if line.startswith("V:"):
-                active = not active
-            if active and index < len(names) and "|" in line:
+                voice = line[2:].split()[0] if line[2:].split() else ""
+                if vocal is None:
+                    vocal = voice
+            elif (
+                voice == vocal
+                and "|" in line
+                and not line.startswith("%")
+                and not re.match(r"^[A-Za-z]:", line)
+            ):
                 parts = line.split("|")
                 rebuilt = []
-                for part_index, part in enumerate(parts):
-                    clean_part = __import__("re").sub(r'"[^"]*"', "", part)
-                    if index < len(names) and clean_part.strip():
-                        clean_part = (
-                            '"' + names[index].replace('"', "") + '"' + clean_part
-                        )
-                        index += 1
-                    rebuilt.append(clean_part)
-                    if part_index < len(parts) - 1:
-                        rebuilt.append("|")
-                line = "".join(rebuilt)
+                for part in parts[:-1]:
+                    clean = re.sub(r'"[^"]*"', "", part)
+                    rest = re.fullmatch(r"\s*Z(\d*)\s*", clean)
+                    pieces = [full_rest] * int(rest.group(1) or 1) if rest else [clean]
+                    for piece in pieces:
+                        chord = chord_at(bar)
+                        rebuilt.append(('"' + chord + '"' if chord else "") + piece)
+                        bar += 1
+                line = "|".join(rebuilt) + "|" + parts[-1]
             line = line.replace(r"\_", "_").replace(r"\^", "^").replace(r"\=", "=")
             output.append(line)
         return ("\n".join(output),)
