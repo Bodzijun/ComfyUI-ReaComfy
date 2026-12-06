@@ -154,7 +154,7 @@
         0.9,
         30,
         1,
-        0.01,
+        0.95,
         100,
         1.2,
         "auto",
@@ -497,6 +497,7 @@
       "widgets_values": [
         "",
         "",
+        "YuE2 writes the melody",
         92,
         "C"
       ],
@@ -504,7 +505,7 @@
         "score_abc": "",
         "chords": ""
       },
-      "title": "Chords → score (chord-only if no MIDI)"
+      "title": "Chords → score (see without_melody if no MIDI)"
     },
     {
       "id": 21,
@@ -567,7 +568,7 @@
       "outputs": [],
       "properties": {},
       "widgets_values": [
-        "ReaComfy · YuE2 song from REAPER\n\nOne graph for every case. What you tick in REAPER (Launcher → YuE2 / Music → Export YuE2 sources) decides the scenario, nothing to rewire:\n\n• Lyrics + chords → chord-only score on your bars and regions, vocal improvised over it.\n• Lyrics + MIDI melody (+ chords) → the voice sings your melody, lyrics laid along it.\n• MIDI only → melody with chords guessed by YuE2.\n• Nothing but lyrics/style → YuE2 writes its own score.\n• No lyrics → instrumental.\n\nKeep cot = full in YuE2 Options when chords are in the score, melody when there are none.\nStyle: write the song style in the Style node's prefix_text (genre, language, voice). Instruments come from the REAPER Arrangement folder.\n\nBypass (Ctrl+B) the 'Back to REAPER: score' node if you only want audio. In REAPER: Import audio result / Import Score + ABC + Lyrics."
+        "ReaComfy · YuE2 song from REAPER\n\nOne graph for every case. What you tick in REAPER (Launcher → YuE2 / Music → Export YuE2 sources) decides the scenario, nothing to rewire:\n\n• Lyrics + chords, no MIDI → YuE2 writes the vocal melody itself. Set without_melody on the Chords node to chord-only for an instrumental on your bars and regions.\n• Lyrics + MIDI melody (+ chords) → the voice sings your melody, lyrics laid along it.\n• MIDI only → melody with chords guessed by YuE2.\n• Nothing but lyrics/style → YuE2 writes its own score.\n• No lyrics → instrumental.\n\nKeep cot = full in YuE2 Options when chords are in the score, melody when there are none.\nStyle: write the song style in the Style node's prefix_text (genre, language, voice). Instruments come from the REAPER Arrangement folder.\n\nBypass (Ctrl+B) the 'Back to REAPER: score' node if you only want audio. In REAPER: Import audio result / Import Score + ABC + Lyrics."
       ],
       "color": "#432",
       "bgcolor": "#653"

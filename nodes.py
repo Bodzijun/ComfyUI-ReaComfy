@@ -2752,7 +2752,7 @@ class ReaperTextOutput:
 
 
 class ReaperChordsToABC:
-    DESCRIPTION = "Merges REAPER chords into a YuE2 ABC score (e.g. from REAPER MIDI to YuE2 Score). With an empty score it builds a chord-only score; with no chords it passes the score through; with neither it outputs an empty score so YuE2 writes its own. Inputs: score_abc and chords: timed lines seconds|Chord (REAPER Text Input field chords_timed, placed by bar time) or plain/sectioned chord names (one per bar). Output: score_abc STRING."
+    DESCRIPTION = "Merges REAPER chords into a YuE2 ABC score (e.g. from REAPER MIDI to YuE2 Score). With an empty score (no MIDI melody) it outputs an empty score so YuE2 writes the vocal melody, or, with without_melody set to chord-only, a chord-only score that YuE2 sings as an instrumental; with no chords it passes the score through; with neither it outputs an empty score so YuE2 writes its own. Inputs: score_abc and chords: timed lines seconds|Chord (REAPER Text Input field chords_timed, placed by bar time) or plain/sectioned chord names (one per bar). Output: score_abc STRING."
 
     @classmethod
     def INPUT_TYPES(cls):
@@ -2762,6 +2762,13 @@ class ReaperChordsToABC:
                 "chords": ("STRING", {"multiline": True}),
             },
             "optional": {
+                "without_melody": (
+                    ["YuE2 writes the melody", "chord-only score (instrumental)"],
+                    {
+                        "default": "YuE2 writes the melody",
+                        "tooltip": "What to do when no MIDI melody came from REAPER. A chord-only score has rests where the voice would be, and YuE2 follows it, so the song comes out instrumental. 'YuE2 writes the melody' outputs an empty score so YuE2 writes its own vocal line (the REAPER chords are not forced then).",
+                    },
+                ),
                 "bpm": ("INT", {"default": 92, "min": 1, "max": 300}),
                 "key": ("STRING", {"default": "C"}),
             },
@@ -2772,7 +2779,7 @@ class ReaperChordsToABC:
     FUNCTION = "merge"
     CATEGORY = "REAPER AI/YuE2"
 
-    def merge(self, score_abc, chords, bpm=92, key="C"):
+    def merge(self, score_abc, chords, without_melody="YuE2 writes the melody", bpm=92, key="C"):
         """Put REAPER chords on the bars of the vocal voice.
 
         With no score (no MIDI melody sent) it builds a chord-only score from
@@ -2787,7 +2794,7 @@ class ReaperChordsToABC:
         from fractions import Fraction
 
         if not str(score_abc or "").strip():
-            if not str(chords or "").strip():
+            if not str(chords or "").strip() or not str(without_melody).startswith("chord-only"):
                 return ("",)
             try:
                 return ReaperChordsOnlyToABC().build(
