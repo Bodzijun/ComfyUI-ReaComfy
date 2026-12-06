@@ -695,3 +695,67 @@ def test_audio_inpaint_leaves_clean_audio_and_scales_with_strength(nodes):
     assert np.allclose(half - dirty, (full - dirty) * 0.5, atol=1e-5)
     removed, _ = _inpaint(nodes, dirty, output="removed")
     assert np.allclose(removed, dirty - full, atol=1e-5)
+
+
+def test_arrangement_becomes_one_style_line(nodes, tmp_path, monkeypatch):
+    # A per-section plan under YuE2's [Tags] read as lyrics: the model sang
+    # "guitar, soft pad". The style output must be one line, no section tags.
+    plan = "[Intro]\nGuitar\nsoft pad\nBass\n\n[Chorus]\nGuitar\nLead Synth\nStrings: Legato solo\nDrums: fill"
+    monkeypatch.setattr(nodes, "request_data", lambda: {"arrangement_text": plan})
+    node = nodes.ReaperTextInput()
+    (style,) = node.load(field="arrangement", prefix_text="downtempo, slow uplifting")
+    assert style == ("downtempo, slow uplifting, guitar, soft pad, bass, lead synth, "
+                     "strings legato solo, drums fill")
+    assert "\n" not in style and "[" not in style
+    (raw,) = node.load(field="arrangement_sections")
+    assert raw == plan
+
+
+def test_chords_merge_by_time_and_expands_rests(nodes):
+    score = "\n".join([
+        "X:1", "M:4/4", "L:1/16", "Q:1/4=120",
+        'V: Vocal clef=treble name="Vocal Melody"', 'V: Ins clef=treble name="Ins Melody"', "K:C",
+        "V: Vocal", "Z2|", "V: Ins", "Z2|",
+        "V: Vocal", '"Csus4"c16|d16|', "V: Ins", "Z2|",
+    ])
+    # 120 BPM, 4/4: one bar is 2 seconds. EbM must parse; Ab holds two bars.
+    timed = "0.0|Fm\n2.0|EbM\n4.0|AbM"
+    (merged,) = nodes.ReaperChordsToABC().merge(score, timed)
+    assert '"Fm"z16|"Eb"z16|' in merged
+    assert '"Ab"c16|"Ab"d16|' in merged
+    assert "Csus4" not in merged
+    assert merged.count("Z2|") == 2  # instrument voice untouched
+
+
+def test_chord_only_uses_reaper_timing_and_regions(nodes):
+    # 60 BPM: one 4/4 bar is 4 s. Ab holds two bars; the chorus region starts on bar 2.
+    timed = "#bpm=60\n0.0|[Verse]\n0.0|Fm\n4.0|EbM\n8.0|[Chorus]\n8.0|AbM"
+    (score,) = nodes.ReaperChordsOnlyToABC().build("", bpm=120, chords_timed=timed + "\n13.0|AbM")
+    assert "Q:1/4=60" in score
+    verse, chorus = score.split("% verse")[1].split("% chorus")
+    assert '"Fm"z16|"Eb"z16|' in verse
+    assert '"Ab"z16|"Ab"z16|' in chorus
+
+
+def test_chords_to_abc_falls_back_without_midi(nodes):
+    merge = nodes.ReaperChordsToABC().merge
+    assert merge("", "") == ("",)
+    assert merge("X:1\nV: Vocal\nc16|", "") == ("X:1\nV: Vocal\nc16|",)
+    timed = "#bpm=60\n0|[Verse]\n0|Fm\n4|Eb"
+    assert merge("", timed) == ("",)  # no melody: YuE2 writes the vocal line
+    (score,) = merge("", timed, without_melody="chord-only score (instrumental)")
+    assert '"Fm"z16|"Eb"z16|' in score
+
+
+def test_example_yue2_workflow_links_resolve():
+    wf = json.loads((ROOT / "example_workflows" / "reaper_yue2_song.json").read_text(encoding="utf-8"))
+    ids = {node["id"] for node in wf["nodes"]}
+    for link in wf["links"]:
+        assert link[1] in ids and link[3] in ids
+
+
+def test_pick_text_prefers_first_non_empty(nodes):
+    pick = nodes.ReaperPickText().pick
+    assert pick("a", "b") == ("a",)
+    assert pick("  ", "b") == ("b",)
+    assert pick(None, None) == ("",)

@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import shutil
 import sys
 import time
@@ -69,16 +70,34 @@ def band_limited_model_mix(dry, wet, strength, sample_rate, cutoff_hz):
     return np.fft.irfft(mixed, n=n).astype(np.float32)
 
 
-def ensure_yue2_path() -> None:
-    """Make sibling YuE2-ComfyUI packages importable from any ComfyUI launch cwd."""
+YUE2_PACK_HINT = (
+    "needs the YuE2-ComfyUI node pack by pytraveler "
+    "(https://github.com/pytraveler/YuE2-ComfyUI, 'yue2-comfyui' in ComfyUI-Manager), "
+    "which provides the 'yue2_comfy' module. Other YuE2 packs such as ComfyUI-FL-YuE2 "
+    "do not include it. Install it, restart ComfyUI and run again."
+)
+
+
+def ensure_yue2_path() -> bool:
+    """Make the YuE2-ComfyUI package importable, whatever its folder is called.
+
+    ComfyUI-Manager and git clones name the folder differently
+    (YuE2-ComfyUI, yue2-comfyui, YuE2-ComfyUI-main ...), so look for the
+    'yue2_comfy' package inside every custom node folder.
+    """
     custom_nodes = Path(__file__).resolve().parent.parent
-    candidates = [custom_nodes / "YuE2-ComfyUI", custom_nodes / "yue2-comfyui"]
-    for candidate in candidates:
+    preferred = [custom_nodes / "YuE2-ComfyUI", custom_nodes / "yue2-comfyui"]
+    try:
+        others = sorted(p for p in custom_nodes.iterdir() if p.is_dir())
+    except OSError:
+        others = []
+    for candidate in preferred + others:
         if (candidate / "yue2_comfy" / "load_midi.py").is_file():
             path = str(candidate)
             if path not in sys.path:
                 sys.path.insert(0, path)
-            return
+            return True
+    return False
 
 
 def cache_dir() -> Path:
@@ -2215,7 +2234,7 @@ class ReaperOutput:
 
 
 class ReaperTextInput:
-    DESCRIPTION = "Reads text from the current REAPER manifest. Inputs: field (text, lyrics, chords or arrangement), optional prefix_text and refresh_token. Output: STRING text."
+    DESCRIPTION = "Reads text from the current REAPER manifest. Inputs: field (text, lyrics, chords, chords_timed, arrangement or arrangement_sections), optional prefix_text and refresh_token. arrangement returns one comma-separated style line (instruments only, no section markers) for the YuE2 style input; arrangement_sections returns the raw per-section plan. Output: STRING text."
     """Read lyrics/text prepared by a REAPER action as a STRING output."""
 
     @classmethod
@@ -2224,7 +2243,7 @@ class ReaperTextInput:
             "required": {},
             "optional": {
                 "field": (
-                    ["text", "lyrics", "chords", "arrangement"],
+                    ["text", "lyrics", "chords", "chords_timed", "arrangement", "arrangement_sections"],
                     {"default": "text"},
                 ),
                 "prefix_text": ("STRING", {"multiline": True, "default": ""}),
@@ -2270,7 +2289,9 @@ class ReaperTextInput:
         field_map = {
             "lyrics": "lyrics_text",
             "chords": "chords_text",
+            "chords_timed": "chords_timed",
             "arrangement": "arrangement_text",
+            "arrangement_sections": "arrangement_text",
         }
         selected_key = field_map.get(field, "text")
         text = str(data.get(selected_key, "") or "")
@@ -2280,7 +2301,7 @@ class ReaperTextInput:
                 text = str(data.get("chords", data.get("text", "")) or "")
             elif field == "lyrics" and source == "regions":
                 text = str(data.get("text", "") or "")
-            elif field == "arrangement" and source == "arrangement":
+            elif field in ("arrangement", "arrangement_sections") and source == "arrangement":
                 text = str(data.get("text", "") or "")
         text_path = (
             data.get("lyrics_text_path") if field == "lyrics" else data.get("text_path")
@@ -2291,6 +2312,15 @@ class ReaperTextInput:
                 raise FileNotFoundError(f"REAPER text file not found: {path}")
             text = path.read_text(encoding="utf-8-sig")
         prefix_text = str(prefix_text or "").strip()
+        if field == "arrangement":
+            # YuE2 puts the style under [Tags] right before [Lyrics]. A
+            # multi-line plan with [Intro]/[Verse] headers reads as lyrics there,
+            # so the model sings part names ("guitar", "soft pad"). Hand it one
+            # description line with the instruments only.
+            prefix_text = prefix_text.rstrip(" ,;")
+            parts = [prefix_text] if prefix_text else []
+            parts.extend(arrangement_style_terms(text))
+            return (", ".join(parts),)
         if prefix_text and text.strip():
             text = prefix_text + "\n\n" + text
         elif prefix_text:
@@ -2298,8 +2328,26 @@ class ReaperTextInput:
         return (text,)
 
 
+def arrangement_style_terms(text):
+    """Unique instrument names from a per-section arrangement plan, in order.
+
+    Section headers ([Intro], [Verse] ...) are dropped, 'Strings: Legato solo'
+    becomes 'strings legato solo' and duplicates across sections are skipped.
+    """
+    terms = []
+    seen = set()
+    for raw in str(text or "").splitlines():
+        line = re.sub(r"\[[^\]]*\]", " ", raw)
+        for piece in re.split(r"[,;]", line):
+            term = " ".join(piece.replace(":", " ").split()).strip(" -.").lower()
+            if term and term not in seen:
+                seen.add(term)
+                terms.append(term)
+    return terms
+
+
 class ReaperMidiToScore:
-    DESCRIPTION = "Converts REAPER MIDI into a YuE2 ABC score. Inputs: mode, vocal_track, instrument_track, optional comma-separated instrument_tracks, score_abc and settings. Output: score_abc STRING."
+    DESCRIPTION = "Converts REAPER MIDI into a YuE2 ABC score. Inputs: mode, vocal_track, instrument_track, optional comma-separated instrument_tracks, score_abc and settings. Keep without_sections on when lyrics should be laid along the melody. When the REAPER export has no MIDI it outputs an empty score, so REAPER Chords -> ABC can fall back to a chord-only score. Output: score_abc STRING."
     """Convert a MIDI file prepared by REAPER into YuE2 score and lyrics strings."""
 
     @classmethod
@@ -2314,7 +2362,13 @@ class ReaperMidiToScore:
             },
             "optional": {
                 "score_abc": ("STRING", {"multiline": True, "default": ""}),
-                "without_sections": ("BOOLEAN", {"default": False}),
+                "without_sections": (
+                    "BOOLEAN",
+                    {
+                        "default": True,
+                        "tooltip": "On: a bare tune, and YuE2 Generate Song lays the lyrics along the melody phrases. Off: the score keeps the REAPER region names as sections, and YuE2 then sings it as it is without placing the lyrics on the notes.",
+                    },
+                ),
                 "instrument_tracks": ("STRING", {"default": "", "multiline": False}),
                 "refresh_token": ("STRING", {"default": ""}),
             },
@@ -2325,13 +2379,18 @@ class ReaperMidiToScore:
     FUNCTION = "load"
     CATEGORY = "REAPER AI/YuE2"
 
+    @classmethod
+    def IS_CHANGED(cls, refresh_token="", **_kwargs):
+        """Re-run when REAPER publishes a new export."""
+        return ReaperTextInput.IS_CHANGED(field="midi", refresh_token=refresh_token)
+
     def load(
         self,
         mode,
         vocal_track,
         instrument_track,
         score_abc="",
-        without_sections=False,
+        without_sections=True,
         instrument_tracks="",
         refresh_token="",
     ):
@@ -2342,7 +2401,11 @@ class ReaperMidiToScore:
         lyrics_hint = str(data.get("lyrics_text", data.get("text", "")) or "")
         midi_raw = data.get("midi_path")
         if not midi_raw:
-            raise FileNotFoundError("REAPER MIDI input request has no midi_path")
+            print(
+                "[ReaComfy] REAPER export has no MIDI (tick 'MIDI score' in the "
+                "YuE2 tab to send a melody); passing an empty score on."
+            )
+            return ("",)
         source = Path(str(midi_raw)).expanduser()
         if not source.is_file():
             raise FileNotFoundError(f"REAPER MIDI file not found: {source}")
@@ -2352,9 +2415,7 @@ class ReaperMidiToScore:
             ensure_yue2_path()
             from yue2_comfy.load_midi import YuE2LoadMidi
         except ImportError as error:
-            raise RuntimeError(
-                "YuE2-ComfyUI must be installed for REAPER MIDI to Score"
-            ) from error
+            raise RuntimeError("REAPER MIDI to Score " + YUE2_PACK_HINT) from error
         if str(instrument_tracks or "").strip():
             instrument_track = str(instrument_tracks).strip()
         input_dir = Path(get_input_directory())
@@ -2419,7 +2480,8 @@ class ReaperScoreOutput:
                     raise ValueError(
                         "score_abc input is not YuE2 ABC (expected an X:1 header); connect YuE2 Generate Song's score_abc output"
                     )
-                ensure_yue2_path()
+                if not ensure_yue2_path():
+                    raise ImportError("MIDI export " + YUE2_PACK_HINT)
                 from yue2_comfy.midi.export import midi_of
 
                 midi_path = cache / f"reacomfy_score_{stamp}.mid"
@@ -2689,8 +2751,33 @@ class ReaperTextOutput:
         }
 
 
+class ReaperPickText:
+    DESCRIPTION = "Passes on the first non-empty text. Inputs: optional first and second STRING. Wire the preferred source into 'first' (e.g. a score transcribed from reference audio) and the fallback into 'second'; a bypassed or empty 'first' falls through to 'second'. Output: text STRING."
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {
+            "required": {},
+            "optional": {
+                "first": ("STRING", {"forceInput": True}),
+                "second": ("STRING", {"forceInput": True}),
+            },
+        }
+
+    RETURN_TYPES = ("STRING",)
+    RETURN_NAMES = ("text",)
+    FUNCTION = "pick"
+    CATEGORY = "REAPER AI/YuE2"
+
+    def pick(self, first=None, second=None):
+        for value in (first, second):
+            if value is not None and str(value).strip():
+                return (str(value),)
+        return ("",)
+
+
 class ReaperChordsToABC:
-    DESCRIPTION = "Merges chord text into an existing YuE2 ABC score. Inputs: score_abc and chords. Output: score_abc STRING."
+    DESCRIPTION = "Merges REAPER chords into a YuE2 ABC score (e.g. from REAPER MIDI to YuE2 Score). With an empty score (no MIDI melody) it outputs an empty score so YuE2 writes the vocal melody, or, with without_melody set to chord-only, a chord-only score that YuE2 sings as an instrumental; with no chords it passes the score through; with neither it outputs an empty score so YuE2 writes its own. Inputs: score_abc and chords: timed lines seconds|Chord (REAPER Text Input field chords_timed, placed by bar time) or plain/sectioned chord names (one per bar). Output: score_abc STRING."
 
     @classmethod
     def INPUT_TYPES(cls):
@@ -2698,7 +2785,18 @@ class ReaperChordsToABC:
             "required": {
                 "score_abc": ("STRING", {"multiline": True}),
                 "chords": ("STRING", {"multiline": True}),
-            }
+            },
+            "optional": {
+                "without_melody": (
+                    ["YuE2 writes the melody", "chord-only score (instrumental)"],
+                    {
+                        "default": "YuE2 writes the melody",
+                        "tooltip": "What to do when no MIDI melody came from REAPER. A chord-only score has rests where the voice would be, and YuE2 follows it, so the song comes out instrumental. 'YuE2 writes the melody' outputs an empty score so YuE2 writes its own vocal line (the REAPER chords are not forced then).",
+                    },
+                ),
+                "bpm": ("INT", {"default": 92, "min": 1, "max": 300}),
+                "key": ("STRING", {"default": "C"}),
+            },
         }
 
     RETURN_TYPES = ("STRING",)
@@ -2706,42 +2804,102 @@ class ReaperChordsToABC:
     FUNCTION = "merge"
     CATEGORY = "REAPER AI/YuE2"
 
-    def merge(self, score_abc, chords):
-        names = []
+    def merge(self, score_abc, chords, without_melody="YuE2 writes the melody", bpm=92, key="C"):
+        """Put REAPER chords on the bars of the vocal voice.
+
+        With no score (no MIDI melody sent) it builds a chord-only score from
+        the chords; with no chords it passes the score through unchanged; with
+        neither it returns an empty score, and YuE2 writes its own.
+
+        'chords' is either timed ('seconds|Chord' per line, the REAPER
+        'chords_timed' field) or plain/sectioned chord names. Timed chords are
+        placed on the bar sounding at that time; plain names go one per bar.
+        Multi-bar rests (Z4) are expanded so every bar can carry its chord.
+        """
+        from fractions import Fraction
+
+        if not str(score_abc or "").strip():
+            if not str(chords or "").strip() or not str(without_melody).startswith("chord-only"):
+                return ("",)
+            try:
+                return ReaperChordsOnlyToABC().build(
+                    chords, bpm=bpm, key=key, chords_timed=chords
+                )
+            except ValueError:
+                return ("",)
+        if not str(chords or "").strip():
+            return (str(score_abc),)
+
+        to_chord = ReaperChordsOnlyToABC._chord
+        timed, names = [], []
         for line in str(chords or "").splitlines():
-            value = line.split("|", 1)[-1].strip() if line.strip() else ""
-            for token in value.replace(",", " ").split():
-                token = token.strip("[](){}<>;:")
-                if token and __import__("re").match(
-                    r"^[A-Ga-g](?:#|b)?(?:m|min|maj|dim|aug|sus|add)?\d*(?:/[A-Ga-g](?:#|b)?)?$",
-                    token,
-                ):
-                    names.append(token)
-        output, active, index = [], False, 0
-        for line in str(score_abc).splitlines():
+            stamp = re.match(r"^\s*(\d+(?:\.\d+)?)\s*\|\s*(\S+)", line)
+            if stamp:
+                chord = to_chord(stamp.group(2))
+                if chord:
+                    timed.append((float(stamp.group(1)), chord))
+                continue
+            for token in re.split(r"[\s,|]+", re.sub(r"\[[^\]]*\]", " ", line)):
+                chord = to_chord(token)
+                if chord:
+                    names.append(chord)
+        timed.sort()
+        text = str(score_abc)
+        tempo = re.search(r"^Q:\s*(?:\d+/\d+\s*=\s*)?(\d+(?:\.\d+)?)", text, re.M)
+        meter = re.search(r"^M:\s*(\d+)/(\d+)", text, re.M)
+        unit = re.search(r"^L:\s*(\d+)/(\d+)", text, re.M)
+        bpm = float(tempo.group(1)) if tempo else 120.0
+        bar_len = Fraction(int(meter.group(1)), int(meter.group(2))) if meter else Fraction(1)
+        unit_len = Fraction(int(unit.group(1)), int(unit.group(2))) if unit else Fraction(1, 8)
+        bar_seconds = float(bar_len * 4) * 60.0 / bpm
+        rest_units = bar_len / unit_len
+        full_rest = "z" + (str(rest_units) if rest_units != 1 else "")
+
+        def chord_at(bar):
+            if timed:
+                start = bar * bar_seconds + 1e-3
+                current = None
+                for seconds, chord in timed:
+                    if seconds <= start:
+                        current = chord
+                    else:
+                        break
+                return current
+            return names[bar] if bar < len(names) else None
+
+        vocal = None
+        voice = None
+        bar = 0
+        output = []
+        for line in text.splitlines():
             if line.startswith("V:"):
-                active = not active
-            if active and index < len(names) and "|" in line:
+                voice = line[2:].split()[0] if line[2:].split() else ""
+                if vocal is None:
+                    vocal = voice
+            elif (
+                voice == vocal
+                and "|" in line
+                and not line.startswith("%")
+                and not re.match(r"^[A-Za-z]:", line)
+            ):
                 parts = line.split("|")
                 rebuilt = []
-                for part_index, part in enumerate(parts):
-                    clean_part = __import__("re").sub(r'"[^"]*"', "", part)
-                    if index < len(names) and clean_part.strip():
-                        clean_part = (
-                            '"' + names[index].replace('"', "") + '"' + clean_part
-                        )
-                        index += 1
-                    rebuilt.append(clean_part)
-                    if part_index < len(parts) - 1:
-                        rebuilt.append("|")
-                line = "".join(rebuilt)
+                for part in parts[:-1]:
+                    clean = re.sub(r'"[^"]*"', "", part)
+                    rest = re.fullmatch(r"\s*Z(\d*)\s*", clean)
+                    pieces = [full_rest] * int(rest.group(1) or 1) if rest else [clean]
+                    for piece in pieces:
+                        chord = chord_at(bar)
+                        rebuilt.append(('"' + chord + '"' if chord else "") + piece)
+                        bar += 1
+                line = "|".join(rebuilt) + "|" + parts[-1]
             line = line.replace(r"\_", "_").replace(r"\^", "^").replace(r"\=", "=")
             output.append(line)
         return ("\n".join(output),)
 
 
 class ReaperChordsOnlyToABC:
-    DESCRIPTION = "Builds a valid two-voice YuE2 ABC score from sectioned chords without MIDI. Inputs: chords, optional bpm and key. Output: score_abc STRING."
+    DESCRIPTION = "Builds a valid two-voice YuE2 ABC score from chords without MIDI. Inputs: chords (sectioned text, or timed seconds|Chord lines), optional bpm, key and chords_timed. With timed chords each bar gets the chord sounding at its time and sections start where the REAPER regions do; set bpm to the project tempo. Output: score_abc STRING."
     """Build a valid YuE2 two-voice ABC score from sectioned chord text alone."""
 
     @classmethod
@@ -2751,6 +2909,7 @@ class ReaperChordsOnlyToABC:
             "optional": {
                 "bpm": ("INT", {"default": 92, "min": 1, "max": 300}),
                 "key": ("STRING", {"default": "C"}),
+                "chords_timed": ("STRING", {"multiline": True, "default": ""}),
             },
         }
 
@@ -2776,9 +2935,34 @@ class ReaperChordsOnlyToABC:
             return token[0].upper() + token[1:]
         return None
 
-    def build(self, chords, bpm=92, key="C"):
-        import re
+    @staticmethod
+    def _timed(text):
+        """Parse REAPER timed chords: '#bpm=92', 'seconds|Chord', 'seconds|[Section]'."""
+        timed, marks, tempo = [], [], None
+        for line in str(text or "").splitlines():
+            found = re.match(r"^\s*#\s*bpm\s*=\s*(\d+(?:\.\d+)?)", line, re.IGNORECASE)
+            if found:
+                tempo = float(found.group(1))
+                continue
+            stamp = re.match(r"^\s*(\d+(?:\.\d+)?)\s*\|\s*(.+?)\s*$", line)
+            if not stamp:
+                continue
+            seconds, value = float(stamp.group(1)), stamp.group(2)
+            section = re.fullmatch(r"\[([^\]]+)\]", value)
+            if section:
+                marks.append((seconds, section.group(1).strip()))
+                continue
+            chord = ReaperChordsOnlyToABC._chord(value.split()[0])
+            if chord:
+                timed.append((seconds, chord))
+        return sorted(timed), sorted(marks), tempo
 
+    def build(self, chords, bpm=92, key="C", chords_timed=""):
+        parsed = self._timed(chords_timed)
+        if not parsed[0]:
+            parsed = self._timed(chords)
+        if parsed[0]:
+            return (self._build_timed(parsed, bpm, key),)
         sections = []
         current_name, current = None, []
         for raw in str(chords or "").splitlines():
@@ -2822,6 +3006,67 @@ class ReaperChordsOnlyToABC:
                 output.append("V: Ins")
                 output.append("|".join("Z" for _ in group) + "|")
         return ("\n".join(output),)
+
+    def _build_timed(self, parsed, bpm, key):
+        """One bar per measure, each carrying the chord sounding at its start.
+
+        Sections start on the bar of each REAPER region ('seconds|[Verse]'
+        lines). A '#bpm=' line from REAPER wins over the node's bpm.
+        """
+        import math
+
+        timed, marks, tempo = parsed
+        bpm = tempo or bpm
+        bar_seconds = 240.0 / max(1.0, float(bpm))
+
+        def bar_of(seconds):
+            return int(math.floor(seconds / bar_seconds + 1e-3))
+
+        last = max([t for t, _ in timed] + [t for t, _ in marks])
+        total = bar_of(last) + 1
+        starts = []
+        for seconds, name in marks:
+            bar = bar_of(seconds)
+            if starts and starts[-1][0] == bar:
+                starts[-1] = (bar, name)
+            else:
+                starts.append((bar, name))
+        if not starts or starts[0][0] > 0:
+            starts.insert(0, (0, "intro" if starts else "verse"))
+
+        def chord_at(bar):
+            start = bar * bar_seconds + 1e-3
+            current = None
+            for seconds, chord in timed:
+                if seconds <= start:
+                    current = chord
+                else:
+                    break
+            return current
+
+        def cell(bar):
+            chord = chord_at(bar)
+            return ('"' + chord + '"' if chord else "") + "z16"
+
+        key = str(key or "C").strip() or "C"
+        output = [
+            "X:1", "T:", "M:4/4", "L:1/16", f"Q:1/4={int(bpm)}",
+            'V: Vocal clef=treble name="Vocal Melody" snm="Vocal"',
+            'V: Ins clef=treble name="Ins Melody" snm="Inst."',
+            f"K:{key}",
+        ]
+        bounds = [b for b, _ in starts[1:]] + [total]
+        for (first, name), end in zip(starts, bounds):
+            if end <= first:
+                continue
+            output.append("% " + name.lower())
+            for offset in range(first, end, 4):
+                bars = range(offset, min(offset + 4, end))
+                output.append("V: Vocal")
+                output.append("|".join(cell(b) for b in bars) + "|")
+                output.append("V: Ins")
+                output.append("|".join("Z" for _ in bars) + "|")
+        return "\n".join(output)
 
 
 def _models_subdir(name):
@@ -4897,6 +5142,7 @@ NODE_CLASS_MAPPINGS = {
     "REAPERTextOutput": ReaperTextOutput,
     "REAPERChordsToABC": ReaperChordsToABC,
     "REAPERChordsOnlyToABC": ReaperChordsOnlyToABC,
+    "REAPERPickText": ReaperPickText,
     "REAPERNemotronReUSE": ReaperNemotronReUSE,
     "REAPERZonos3TTS": ReaperZonos3TTS,
     "REAPERZonos3SpeechEdit": ReaperZonos3SpeechEdit,
@@ -4923,6 +5169,7 @@ NODE_DISPLAY_NAME_MAPPINGS = {
     "REAPERTextOutput": "REAPER Text Output (SRT / Notes / Markers)",
     "REAPERChordsToABC": "REAPER Chords → ABC",
     "REAPERChordsOnlyToABC": "REAPER Chords → ABC (Chord-only)",
+    "REAPERPickText": "REAPER Pick Text (first non-empty)",
     "REAPERNemotronReUSE": "REAPER Nemotron RE-USE (Universal Speech Enhancement)",
     "REAPERZonos3TTS": "REAPER ZONOS3 TTS (Voice Clone + Emotion/Accent)",
     "REAPERZonos3SpeechEdit": "REAPER ZONOS3 Speech Edit (Fix a Slip of the Tongue)",
