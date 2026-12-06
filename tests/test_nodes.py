@@ -750,3 +750,10 @@ def test_example_yue2_workflow_links_resolve():
     ids = {node["id"] for node in wf["nodes"]}
     for link in wf["links"]:
         assert link[1] in ids and link[3] in ids
+
+
+def test_pick_text_prefers_first_non_empty(nodes):
+    pick = nodes.ReaperPickText().pick
+    assert pick("a", "b") == ("a",)
+    assert pick("  ", "b") == ("b",)
+    assert pick(None, None) == ("",)

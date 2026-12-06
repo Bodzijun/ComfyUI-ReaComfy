@@ -2751,6 +2751,31 @@ class ReaperTextOutput:
         }
 
 
+class ReaperPickText:
+    DESCRIPTION = "Passes on the first non-empty text. Inputs: optional first and second STRING. Wire the preferred source into 'first' (e.g. a score transcribed from reference audio) and the fallback into 'second'; a bypassed or empty 'first' falls through to 'second'. Output: text STRING."
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {
+            "required": {},
+            "optional": {
+                "first": ("STRING", {"forceInput": True}),
+                "second": ("STRING", {"forceInput": True}),
+            },
+        }
+
+    RETURN_TYPES = ("STRING",)
+    RETURN_NAMES = ("text",)
+    FUNCTION = "pick"
+    CATEGORY = "REAPER AI/YuE2"
+
+    def pick(self, first=None, second=None):
+        for value in (first, second):
+            if value is not None and str(value).strip():
+                return (str(value),)
+        return ("",)
+
+
 class ReaperChordsToABC:
     DESCRIPTION = "Merges REAPER chords into a YuE2 ABC score (e.g. from REAPER MIDI to YuE2 Score). With an empty score (no MIDI melody) it outputs an empty score so YuE2 writes the vocal melody, or, with without_melody set to chord-only, a chord-only score that YuE2 sings as an instrumental; with no chords it passes the score through; with neither it outputs an empty score so YuE2 writes its own. Inputs: score_abc and chords: timed lines seconds|Chord (REAPER Text Input field chords_timed, placed by bar time) or plain/sectioned chord names (one per bar). Output: score_abc STRING."
 
@@ -5117,6 +5142,7 @@ NODE_CLASS_MAPPINGS = {
     "REAPERTextOutput": ReaperTextOutput,
     "REAPERChordsToABC": ReaperChordsToABC,
     "REAPERChordsOnlyToABC": ReaperChordsOnlyToABC,
+    "REAPERPickText": ReaperPickText,
     "REAPERNemotronReUSE": ReaperNemotronReUSE,
     "REAPERZonos3TTS": ReaperZonos3TTS,
     "REAPERZonos3SpeechEdit": ReaperZonos3SpeechEdit,
@@ -5143,6 +5169,7 @@ NODE_DISPLAY_NAME_MAPPINGS = {
     "REAPERTextOutput": "REAPER Text Output (SRT / Notes / Markers)",
     "REAPERChordsToABC": "REAPER Chords → ABC",
     "REAPERChordsOnlyToABC": "REAPER Chords → ABC (Chord-only)",
+    "REAPERPickText": "REAPER Pick Text (first non-empty)",
     "REAPERNemotronReUSE": "REAPER Nemotron RE-USE (Universal Speech Enhancement)",
     "REAPERZonos3TTS": "REAPER ZONOS3 TTS (Voice Clone + Emotion/Accent)",
     "REAPERZonos3SpeechEdit": "REAPER ZONOS3 Speech Edit (Fix a Slip of the Tongue)",
