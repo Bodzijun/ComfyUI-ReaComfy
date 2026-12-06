@@ -741,7 +741,9 @@ def test_chords_to_abc_falls_back_without_midi(nodes):
     merge = nodes.ReaperChordsToABC().merge
     assert merge("", "") == ("",)
     assert merge("X:1\nV: Vocal\nc16|", "") == ("X:1\nV: Vocal\nc16|",)
-    (score,) = merge("", "#bpm=60\n0|[Verse]\n0|Fm\n4|Eb")
+    timed = "#bpm=60\n0|[Verse]\n0|Fm\n4|Eb"
+    assert merge("", timed) == ("",)  # no melody: YuE2 writes the vocal line
+    (score,) = merge("", timed, without_melody="chord-only score (instrumental)")
     assert '"Fm"z16|"Eb"z16|' in score
 
 
