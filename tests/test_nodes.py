@@ -23,6 +23,8 @@ def test_mappings_are_consistent(pack):
 def test_version_matches_pyproject(pack):
     text = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
     assert f'version = "{pack.__version__}"' in text
+    readme = (ROOT / "README.md").read_text(encoding="utf-8").splitlines()[0]
+    assert f"ReaComfy {pack.__version__}" in readme
 
 
 def test_no_machine_specific_paths():
