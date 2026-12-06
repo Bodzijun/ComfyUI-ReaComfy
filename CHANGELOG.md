@@ -2,6 +2,26 @@
 
 All notable changes to ReaComfy are documented here.
 
+## [0.6.4] - 2026-12-06
+
+### Fixed
+
+- YuE2 sang part names ("guitar, soft pad") instead of the lyrics. `REAPER Text Input` with field `arrangement` now returns one style line (your prefix, then the instruments) without `[Verse]`-style section headers, which YuE2 read as lyrics. The raw per-section plan is still available as `arrangement_sections`.
+- `REAPER Chords → ABC` places REAPER chords on the bars where they sound (new `chords_timed` field), understands REAPER chord names such as `EbM`, and puts chords on multi-bar rests too.
+- `REAPER Score Output` / `REAPER MIDI → YuE2 Score` find the YuE2-ComfyUI pack in any custom node folder. Without it the error now names the pack that is needed (pytraveler/YuE2-ComfyUI) instead of "No module named yue2_comfy"; ComfyUI-FL-YuE2 is a different pack.
+- `REAPER MIDI → YuE2 Score` re-runs on every new REAPER export instead of reusing a cached score.
+
+### Changed
+
+- `REAPER MIDI → YuE2 Score`: `without_sections` defaults on, so YuE2 lays the lyrics along your melody (with section names in the score it sings the score as it is and ignores the melody phrases). With no MIDI in the REAPER export it outputs an empty score instead of failing.
+- `REAPER Chords → ABC` works with or without a MIDI score: no melody means YuE2 writes the vocal line (or, with `without_melody` = chord-only, a chord-only score for an instrumental); no chords passes the score through.
+- `REAPER Chords → ABC (Chord-only)` accepts timed chords: one chord per bar at the project tempo, sections starting at the REAPER regions.
+
+### Added
+
+- `example_workflows/reaper_yue2_song.json`: one YuE2 song graph for every case. What you export from REAPER decides the scenario (lyrics + chords, MIDI melody, MIDI only, free, instrumental); a bypassed group turns reference audio into a cover.
+- `REAPER Pick Text (first non-empty)` node.
+
 ## [0.6.3] - 2026-11-27
 
 ### Changed
