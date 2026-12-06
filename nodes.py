@@ -2815,7 +2815,7 @@ class ReaperChordsToABC:
 
 
 class ReaperChordsOnlyToABC:
-    DESCRIPTION = "Builds a valid two-voice YuE2 ABC score from sectioned chords without MIDI. Inputs: chords, optional bpm and key. Output: score_abc STRING."
+    DESCRIPTION = "Builds a valid two-voice YuE2 ABC score from chords without MIDI. Inputs: chords (sectioned text, or timed seconds|Chord lines), optional bpm, key and chords_timed. With timed chords each bar gets the chord sounding at its time and sections start where the REAPER regions do; set bpm to the project tempo. Output: score_abc STRING."
     """Build a valid YuE2 two-voice ABC score from sectioned chord text alone."""
 
     @classmethod
@@ -2825,6 +2825,7 @@ class ReaperChordsOnlyToABC:
             "optional": {
                 "bpm": ("INT", {"default": 92, "min": 1, "max": 300}),
                 "key": ("STRING", {"default": "C"}),
+                "chords_timed": ("STRING", {"multiline": True, "default": ""}),
             },
         }
 
@@ -2850,9 +2851,34 @@ class ReaperChordsOnlyToABC:
             return token[0].upper() + token[1:]
         return None
 
-    def build(self, chords, bpm=92, key="C"):
-        import re
+    @staticmethod
+    def _timed(text):
+        """Parse REAPER timed chords: '#bpm=92', 'seconds|Chord', 'seconds|[Section]'."""
+        timed, marks, tempo = [], [], None
+        for line in str(text or "").splitlines():
+            found = re.match(r"^\s*#\s*bpm\s*=\s*(\d+(?:\.\d+)?)", line, re.IGNORECASE)
+            if found:
+                tempo = float(found.group(1))
+                continue
+            stamp = re.match(r"^\s*(\d+(?:\.\d+)?)\s*\|\s*(.+?)\s*$", line)
+            if not stamp:
+                continue
+            seconds, value = float(stamp.group(1)), stamp.group(2)
+            section = re.fullmatch(r"\[([^\]]+)\]", value)
+            if section:
+                marks.append((seconds, section.group(1).strip()))
+                continue
+            chord = ReaperChordsOnlyToABC._chord(value.split()[0])
+            if chord:
+                timed.append((seconds, chord))
+        return sorted(timed), sorted(marks), tempo
 
+    def build(self, chords, bpm=92, key="C", chords_timed=""):
+        parsed = self._timed(chords_timed)
+        if not parsed[0]:
+            parsed = self._timed(chords)
+        if parsed[0]:
+            return (self._build_timed(parsed, bpm, key),)
         sections = []
         current_name, current = None, []
         for raw in str(chords or "").splitlines():
@@ -2896,6 +2922,67 @@ class ReaperChordsOnlyToABC:
                 output.append("V: Ins")
                 output.append("|".join("Z" for _ in group) + "|")
         return ("\n".join(output),)
+
+    def _build_timed(self, parsed, bpm, key):
+        """One bar per measure, each carrying the chord sounding at its start.
+
+        Sections start on the bar of each REAPER region ('seconds|[Verse]'
+        lines). A '#bpm=' line from REAPER wins over the node's bpm.
+        """
+        import math
+
+        timed, marks, tempo = parsed
+        bpm = tempo or bpm
+        bar_seconds = 240.0 / max(1.0, float(bpm))
+
+        def bar_of(seconds):
+            return int(math.floor(seconds / bar_seconds + 1e-3))
+
+        last = max([t for t, _ in timed] + [t for t, _ in marks])
+        total = bar_of(last) + 1
+        starts = []
+        for seconds, name in marks:
+            bar = bar_of(seconds)
+            if starts and starts[-1][0] == bar:
+                starts[-1] = (bar, name)
+            else:
+                starts.append((bar, name))
+        if not starts or starts[0][0] > 0:
+            starts.insert(0, (0, "intro" if starts else "verse"))
+
+        def chord_at(bar):
+            start = bar * bar_seconds + 1e-3
+            current = None
+            for seconds, chord in timed:
+                if seconds <= start:
+                    current = chord
+                else:
+                    break
+            return current
+
+        def cell(bar):
+            chord = chord_at(bar)
+            return ('"' + chord + '"' if chord else "") + "z16"
+
+        key = str(key or "C").strip() or "C"
+        output = [
+            "X:1", "T:", "M:4/4", "L:1/16", f"Q:1/4={int(bpm)}",
+            'V: Vocal clef=treble name="Vocal Melody" snm="Vocal"',
+            'V: Ins clef=treble name="Ins Melody" snm="Inst."',
+            f"K:{key}",
+        ]
+        bounds = [b for b, _ in starts[1:]] + [total]
+        for (first, name), end in zip(starts, bounds):
+            if end <= first:
+                continue
+            output.append("% " + name.lower())
+            for offset in range(first, end, 4):
+                bars = range(offset, min(offset + 4, end))
+                output.append("V: Vocal")
+                output.append("|".join(cell(b) for b in bars) + "|")
+                output.append("V: Ins")
+                output.append("|".join("Z" for _ in bars) + "|")
+        return "\n".join(output)
 
 
 def _models_subdir(name):

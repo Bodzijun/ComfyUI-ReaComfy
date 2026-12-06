@@ -725,3 +725,13 @@ def test_chords_merge_by_time_and_expands_rests(nodes):
     assert '"Ab"c16|"Ab"d16|' in merged
     assert "Csus4" not in merged
     assert merged.count("Z2|") == 2  # instrument voice untouched
+
+
+def test_chord_only_uses_reaper_timing_and_regions(nodes):
+    # 60 BPM: one 4/4 bar is 4 s. Ab holds two bars; the chorus region starts on bar 2.
+    timed = "#bpm=60\n0.0|[Verse]\n0.0|Fm\n4.0|EbM\n8.0|[Chorus]\n8.0|AbM"
+    (score,) = nodes.ReaperChordsOnlyToABC().build("", bpm=120, chords_timed=timed + "\n13.0|AbM")
+    assert "Q:1/4=60" in score
+    verse, chorus = score.split("% verse")[1].split("% chorus")
+    assert '"Fm"z16|"Eb"z16|' in verse
+    assert '"Ab"z16|"Ab"z16|' in chorus
