@@ -193,9 +193,14 @@ reinstalled, the shim may need to be reapplied.
 
 ### YuE2
 
-YuE2 MIDI and score nodes require the separate `YuE2-ComfyUI` custom node
-pack. Install and update it through ComfyUI-Manager, then restart ComfyUI so
-`REAPER MIDI → YuE2 Score` can import the YuE2 parser.
+YuE2 MIDI and score nodes require the separate
+[YuE2-ComfyUI](https://github.com/pytraveler/YuE2-ComfyUI) node pack by
+pytraveler (listed as `yue2-comfyui` in ComfyUI-Manager). It provides the
+`yue2_comfy` module that `REAPER MIDI → YuE2 Score` and the MIDI export of
+`REAPER Score Output` use. Other YuE2 packs, such as ComfyUI-FL-YuE2, do not
+include it; with only those installed, `REAPER Score Output` still saves the
+`.abc` and lyrics, and REAPER imports them as text items without MIDI.
+Install or update the pack through ComfyUI-Manager, then restart ComfyUI.
 
 `REAPER Input` reads `reaper_to_comfy.json` and returns an AUDIO object. It invalidates its ComfyUI cache when the REAPER manifest changes, so a new source file is processed on the next queue. `REAPER Text Input` can select the generic text, lyrics, chords, or arrangement field from a combined YuE2 manifest.
 `REAPER Reference Input` reads the separate `reference_path` written by ReaComfy's **Send reference audio** action and returns it as AUDIO for reference-based processing.

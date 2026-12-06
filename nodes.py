@@ -70,16 +70,34 @@ def band_limited_model_mix(dry, wet, strength, sample_rate, cutoff_hz):
     return np.fft.irfft(mixed, n=n).astype(np.float32)
 
 
-def ensure_yue2_path() -> None:
-    """Make sibling YuE2-ComfyUI packages importable from any ComfyUI launch cwd."""
+YUE2_PACK_HINT = (
+    "needs the YuE2-ComfyUI node pack by pytraveler "
+    "(https://github.com/pytraveler/YuE2-ComfyUI, 'yue2-comfyui' in ComfyUI-Manager), "
+    "which provides the 'yue2_comfy' module. Other YuE2 packs such as ComfyUI-FL-YuE2 "
+    "do not include it. Install it, restart ComfyUI and run again."
+)
+
+
+def ensure_yue2_path() -> bool:
+    """Make the YuE2-ComfyUI package importable, whatever its folder is called.
+
+    ComfyUI-Manager and git clones name the folder differently
+    (YuE2-ComfyUI, yue2-comfyui, YuE2-ComfyUI-main ...), so look for the
+    'yue2_comfy' package inside every custom node folder.
+    """
     custom_nodes = Path(__file__).resolve().parent.parent
-    candidates = [custom_nodes / "YuE2-ComfyUI", custom_nodes / "yue2-comfyui"]
-    for candidate in candidates:
+    preferred = [custom_nodes / "YuE2-ComfyUI", custom_nodes / "yue2-comfyui"]
+    try:
+        others = sorted(p for p in custom_nodes.iterdir() if p.is_dir())
+    except OSError:
+        others = []
+    for candidate in preferred + others:
         if (candidate / "yue2_comfy" / "load_midi.py").is_file():
             path = str(candidate)
             if path not in sys.path:
                 sys.path.insert(0, path)
-            return
+            return True
+    return False
 
 
 def cache_dir() -> Path:
@@ -2382,9 +2400,7 @@ class ReaperMidiToScore:
             ensure_yue2_path()
             from yue2_comfy.load_midi import YuE2LoadMidi
         except ImportError as error:
-            raise RuntimeError(
-                "YuE2-ComfyUI must be installed for REAPER MIDI to Score"
-            ) from error
+            raise RuntimeError("REAPER MIDI to Score " + YUE2_PACK_HINT) from error
         if str(instrument_tracks or "").strip():
             instrument_track = str(instrument_tracks).strip()
         input_dir = Path(get_input_directory())
@@ -2449,7 +2465,8 @@ class ReaperScoreOutput:
                     raise ValueError(
                         "score_abc input is not YuE2 ABC (expected an X:1 header); connect YuE2 Generate Song's score_abc output"
                     )
-                ensure_yue2_path()
+                if not ensure_yue2_path():
+                    raise ImportError("MIDI export " + YUE2_PACK_HINT)
                 from yue2_comfy.midi.export import midi_of
 
                 midi_path = cache / f"reacomfy_score_{stamp}.mid"
