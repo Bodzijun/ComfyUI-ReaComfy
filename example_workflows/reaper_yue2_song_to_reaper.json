@@ -80,6 +80,8 @@
     "",
     "",
     "mix (fast)",
+    "",
+    false,
     "YuE2 song",
     true
    ]

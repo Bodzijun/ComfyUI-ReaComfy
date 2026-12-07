@@ -1,4 +1,4 @@
-# ComfyUI-ReaComfy — REAPER Bridge nodes (ReaComfy 0.6.5)
+# ComfyUI-ReaComfy — REAPER Bridge nodes (ReaComfy 0.6.6)
 
 ComfyUI custom nodes that exchange audio, MIDI, text and video with the active
 REAPER project. They are the ComfyUI half of
@@ -222,6 +222,12 @@ one `Lyrics` item per sung line (tinted when a line has more or fewer notes than
 syllables, so its timing is approximate), a `Chords` track from the score's chord
 symbols, `Melody` as MIDI with each syllable as a lyric event, `Ins melody`,
 `Chord pads` and the audio itself. Edit it and send it back with the same tab.
+The song's style line comes back as an `Arrangement` folder: one track per instrument
+("electric piano", "808 bass") and a `Style` item on the folder with the rest (genre,
+voice, tempo); **Send arrangement plan** turns it into the same style line again. YuE2
+keeps one style for the whole song, so the parts span the whole song; cut an item to
+take a part out of a section. `split_vocals` adds vocal and backing stems (YuE2's own
+separator); single instruments cannot be separated, YuE2 renders one mix.
 `placement`: `mix` measures from the song (seconds), `voice` separates the voice
 first like YuE2 Edit Track (best after long instrumental intros; downloads the
 separator once), `score only` skips the audio.

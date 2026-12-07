@@ -2,6 +2,14 @@
 
 All notable changes to ReaComfy are documented here.
 
+## [0.6.6] - 2026-12-07
+
+### Added
+
+- `REAPER Song Layout` brings the arrangement back too: the song's YuE2 style line is split into instrument parts and a general part (genre, mood, voice, tempo), written as `arrangement` in the layout. REAPER (ReaComfy 0.5.7) builds an `Arrangement` folder from it in the format **Send arrangement plan** reads, so the style line goes back to YuE2 as it came. New `style` input for songs YuE2 does not remember.
+- `REAPER Song Layout`: `split_vocals` (off by default) also writes a vocal and a backing stem made with YuE2's own voice separator.
+- `REAPER Text Input` (`arrangement`): the Arrangement folder's own `Style` item is added after `prefix_text`.
+
 ## [0.6.5] - 2026-12-07
 
 ### Added

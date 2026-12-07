@@ -706,20 +706,35 @@ def test_arrangement_becomes_one_style_line(nodes, tmp_path, monkeypatch):
     monkeypatch.setattr(nodes, "request_data", lambda: {"arrangement_text": plan})
     node = nodes.ReaperTextInput()
     (style,) = node.load(field="arrangement", prefix_text="downtempo, slow uplifting")
-    assert style == ("downtempo, slow uplifting, guitar, soft pad, bass, lead synth, "
-                     "strings legato solo, drums fill")
+    assert style == (
+        "downtempo, slow uplifting, guitar, soft pad, bass, lead synth, "
+        "strings legato solo, drums fill"
+    )
     assert "\n" not in style and "[" not in style
     (raw,) = node.load(field="arrangement_sections")
     assert raw == plan
 
 
 def test_chords_merge_by_time_and_expands_rests(nodes):
-    score = "\n".join([
-        "X:1", "M:4/4", "L:1/16", "Q:1/4=120",
-        'V: Vocal clef=treble name="Vocal Melody"', 'V: Ins clef=treble name="Ins Melody"', "K:C",
-        "V: Vocal", "Z2|", "V: Ins", "Z2|",
-        "V: Vocal", '"Csus4"c16|d16|', "V: Ins", "Z2|",
-    ])
+    score = "\n".join(
+        [
+            "X:1",
+            "M:4/4",
+            "L:1/16",
+            "Q:1/4=120",
+            'V: Vocal clef=treble name="Vocal Melody"',
+            'V: Ins clef=treble name="Ins Melody"',
+            "K:C",
+            "V: Vocal",
+            "Z2|",
+            "V: Ins",
+            "Z2|",
+            "V: Vocal",
+            '"Csus4"c16|d16|',
+            "V: Ins",
+            "Z2|",
+        ]
+    )
     # 120 BPM, 4/4: one bar is 2 seconds. EbM must parse; Ab holds two bars.
     timed = "0.0|Fm\n2.0|EbM\n4.0|AbM"
     (merged,) = nodes.ReaperChordsToABC().merge(score, timed)
@@ -732,7 +747,9 @@ def test_chords_merge_by_time_and_expands_rests(nodes):
 def test_chord_only_uses_reaper_timing_and_regions(nodes):
     # 60 BPM: one 4/4 bar is 4 s. Ab holds two bars; the chorus region starts on bar 2.
     timed = "#bpm=60\n0.0|[Verse]\n0.0|Fm\n4.0|EbM\n8.0|[Chorus]\n8.0|AbM"
-    (score,) = nodes.ReaperChordsOnlyToABC().build("", bpm=120, chords_timed=timed + "\n13.0|AbM")
+    (score,) = nodes.ReaperChordsOnlyToABC().build(
+        "", bpm=120, chords_timed=timed + "\n13.0|AbM"
+    )
     assert "Q:1/4=60" in score
     verse, chorus = score.split("% verse")[1].split("% chorus")
     assert '"Fm"z16|"Eb"z16|' in verse
@@ -750,7 +767,11 @@ def test_chords_to_abc_falls_back_without_midi(nodes):
 
 
 def test_example_yue2_workflow_links_resolve():
-    wf = json.loads((ROOT / "example_workflows" / "reaper_yue2_song.json").read_text(encoding="utf-8"))
+    wf = json.loads(
+        (ROOT / "example_workflows" / "reaper_yue2_song.json").read_text(
+            encoding="utf-8"
+        )
+    )
     ids = {node["id"] for node in wf["nodes"]}
     for link in wf["links"]:
         assert link[1] in ids and link[3] in ids
@@ -801,3 +822,30 @@ def test_song_layout_places_lines_sections_and_chords(nodes):
     assert [c["name"] for c in layout["chords"]][:2] == ["C", "G"]
     sung = [n for n in layout["notes"]["Vocal"] if n.get("text")]
     assert sung[0]["text"] == "Sing"
+
+
+def test_split_style_separates_instruments_and_round_trips(nodes):
+    style = "groovy Jazz-Funk, active electric bass, clean guitar chord stabs, warm vocal, 92 BPM, bassline groove"
+    split = nodes.split_style(style)
+    assert split["instruments"] == ["active electric bass", "clean guitar chord stabs"]
+    assert split["general"] == "groovy Jazz-Funk, warm vocal, 92 BPM, bassline groove"
+    plan = "[Verse]\n" + "\n".join(split["instruments"])
+    assert nodes.arrangement_style_terms(plan) == [
+        "active electric bass",
+        "clean guitar chord stabs",
+    ]
+
+
+def test_arrangement_style_item_joins_the_prefix(nodes, monkeypatch):
+    monkeypatch.setattr(
+        nodes,
+        "request_data",
+        lambda: {
+            "source": "yue2_sources",
+            "arrangement_text": "[Verse]\npiano",
+            "arrangement_style": "lofi, soft vocal",
+        },
+    )
+    assert nodes.ReaperTextInput().load(field="arrangement", prefix_text="night,") == (
+        "night, lofi, soft vocal, piano",
+    )

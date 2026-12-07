@@ -2323,6 +2323,22 @@ class ReaperTextInput:
             text = path.read_text(encoding="utf-8-sig")
         prefix_text = str(prefix_text or "").strip()
         if field == "arrangement":
+            # The Arrangement folder's own 'Style' item (genre, voice, tempo)
+            # follows the node's prefix, so a song imported with Song Layout
+            # goes back with the style line it came with.
+            folder_style = str(
+                data.get("arrangement_style", "")
+                or (
+                    data.get("style", "") if data.get("source") == "arrangement" else ""
+                )
+                or ""
+            ).strip()
+            if folder_style and folder_style.lower() not in prefix_text.lower():
+                prefix_text = (
+                    prefix_text.rstrip(" ,;") + ", " + folder_style
+                    if prefix_text
+                    else folder_style
+                )
             # YuE2 puts the style under [Tags] right before [Lyrics]. A
             # multi-line plan with [Intro]/[Verse] headers reads as lyrics there,
             # so the model sings part names ("guitar", "soft pad"). Hand it one
@@ -2527,6 +2543,134 @@ class ReaperScoreOutput:
 
 
 SONG_LAYOUT_PLACEMENTS = ["mix (fast)", "voice (most accurate)", "score only"]
+
+STYLE_INSTRUMENT_WORDS = (
+    "piano",
+    "keys",
+    "keyboard",
+    "rhodes",
+    "wurlitzer",
+    "organ",
+    "clavinet",
+    "harpsichord",
+    "guitar",
+    "bass",
+    "808",
+    "sub",
+    "drum",
+    "drums",
+    "kick",
+    "snare",
+    "hi-hat",
+    "hihat",
+    "hat",
+    "cymbal",
+    "percussion",
+    "conga",
+    "bongo",
+    "tabla",
+    "shaker",
+    "tambourine",
+    "clap",
+    "beat",
+    "synth",
+    "synthesizer",
+    "pad",
+    "pads",
+    "arp",
+    "arpeggio",
+    "lead",
+    "pluck",
+    "string",
+    "strings",
+    "violin",
+    "viola",
+    "cello",
+    "contrabass",
+    "orchestra",
+    "orchestral",
+    "brass",
+    "horn",
+    "horns",
+    "trumpet",
+    "trombone",
+    "tuba",
+    "sax",
+    "saxophone",
+    "flute",
+    "clarinet",
+    "oboe",
+    "bassoon",
+    "harp",
+    "bell",
+    "bells",
+    "glockenspiel",
+    "celesta",
+    "marimba",
+    "vibraphone",
+    "xylophone",
+    "accordion",
+    "harmonica",
+    "banjo",
+    "mandolin",
+    "ukulele",
+    "sitar",
+    "koto",
+    "erhu",
+    "guzheng",
+    "bagpipe",
+    "bagpipes",
+    "bandura",
+    "kobza",
+    "duduk",
+    "choir",
+    "theremin",
+    "sampler",
+    "turntable",
+    "scratch",
+    "scratches",
+    "mellotron",
+    "moog",
+    "tr-808",
+    "tr-909",
+    "909",
+)
+"""Words that make a style term an instrument part (one track in the Arrangement folder)."""
+
+STYLE_GENERAL_WORDS = (
+    "vocal",
+    "vocals",
+    "voice",
+    "singer",
+    "singing",
+    "rap",
+    "bpm",
+    "tempo",
+    "language",
+    "lyrics",
+)
+"""Words that keep a term in the general style line even when it names an instrument too."""
+
+
+def split_style(style: str) -> dict:
+    """A YuE2 style line split into ``general`` (genre, mood, voice, tempo) and ``instruments``.
+
+    Each comma-separated term stays whole, so 'clean guitar chord stabs' is one
+    instrument part; sent back by 'Send arrangement plan' the same terms make the
+    same style line again. Matching is by word, so 'bassline' is not a bass but
+    'electric bass' is.
+    """
+    general, instruments = [], []
+    for piece in re.split(r"[,;\n]", str(style or "")):
+        term = " ".join(piece.split()).strip(" .-")
+        if not term:
+            continue
+        words = set(re.findall(r"[\w\-]+", term.lower()))
+        if words & set(STYLE_GENERAL_WORDS) or not words & set(STYLE_INSTRUMENT_WORDS):
+            general.append(term)
+        else:
+            instruments.append(term)
+    return {"general": ", ".join(general), "instruments": instruments}
 
 
 def _section_title(name: str) -> str:
@@ -2812,6 +2956,21 @@ class ReaperSongLayout:
                         "score only: no audio analysis, bar 1 at 0 s at the score tempo.",
                     },
                 ),
+                "style": (
+                    "STRING",
+                    {
+                        "multiline": True,
+                        "default": "",
+                        "tooltip": "YuE2 style line. Leave empty to recall it by the audio. Its instruments become tracks in the Arrangement folder, the rest (genre, voice, tempo) the folder's Style item.",
+                    },
+                ),
+                "split_vocals": (
+                    "BOOLEAN",
+                    {
+                        "default": False,
+                        "tooltip": "Also split the song into a vocal and a backing stem with YuE2's own voice separator (downloads it once). Instruments cannot be split further: YuE2 makes one mix.",
+                    },
+                ),
                 "label": ("STRING", {"default": "YuE2 song"}),
                 "include_audio": (
                     "BOOLEAN",
@@ -2837,6 +2996,29 @@ class ReaperSongLayout:
             waveform = waveform[:1]
         return waveform
 
+    def _voice(self, waveform, sample_rate, unique_id):
+        """The song's separated voice, [channels, samples], from YuE2's separator; None when it fails."""
+        cached = getattr(self, "_voice_cache", None)
+        if cached is not None and cached[0] is waveform:
+            return cached[1]
+        try:
+            from yue2_comfy.vocals_only import separator_weights, voice_of
+
+            path = separator_weights({}, unique_id, None)
+            voice = voice_of(
+                {"waveform": waveform, "sample_rate": sample_rate},
+                {},
+                unique_id,
+                None,
+                path=path,
+            )["waveform"]
+            voice = voice[0] if voice.ndim == 3 else voice
+        except Exception as error:
+            print(f"[ReaComfy] Song layout: voice separation failed ({error}).")
+            voice = None
+        self._voice_cache = (waveform, voice)
+        return voice
+
     def _measure(self, sheet, waveform, sample_rate, placement, key, unique_id):
         """``(offset, rate, placed_by)`` of the score on the song's audio."""
         from yue2_comfy.inpaint import grid as yue2_grid
@@ -2853,23 +3035,9 @@ class ReaperSongLayout:
         mono = waveform[0] if waveform.ndim == 3 else waveform
         voice = None
         if placement.startswith("voice"):
-            try:
-                from yue2_comfy.vocals_only import separator_weights, voice_of
-
-                path = separator_weights({}, unique_id, None)
-                voice = voice_of(
-                    {"waveform": waveform, "sample_rate": sample_rate},
-                    {},
-                    unique_id,
-                    None,
-                    path=path,
-                )["waveform"]
-                voice = voice[0] if voice.ndim == 3 else voice
-            except Exception as error:
-                print(
-                    f"[ReaComfy] Song layout: voice separation failed ({error}); placing by the mix."
-                )
-                voice = None
+            voice = self._voice(waveform, sample_rate, unique_id)
+            if voice is None:
+                print("[ReaComfy] Song layout: placing by the mix instead.")
         clock = yue2_grid.measured(sheet, mono, sample_rate, voice=voice)
         if key and clock.by_voice:
             try:
@@ -2889,6 +3057,8 @@ class ReaperSongLayout:
         label="YuE2 song",
         include_audio=True,
         unique_id=None,
+        style="",
+        split_vocals=False,
     ):
         if not ensure_yue2_path():
             raise ImportError("REAPER Song Layout " + YUE2_PACK_HINT)
@@ -2896,7 +3066,7 @@ class ReaperSongLayout:
 
         score = str(score_abc or "").strip()
         words = str(lyrics or "").strip()
-        style = ""
+        style = str(style or "").strip()
         key = None
         recalled = False
         waveform = None
@@ -2916,7 +3086,8 @@ class ReaperSongLayout:
                 song = None
             if song is not None:
                 recalled = True
-                style = song.style or ""
+                if not style:
+                    style = (song.style or "").strip()
                 if not score:
                     score = (song.score or "").strip()
                 if not words:
@@ -2948,6 +3119,24 @@ class ReaperSongLayout:
             if samples.ndim == 3:
                 samples = samples[0]
             sf.write(str(audio_path), samples.numpy().T, sample_rate, subtype="PCM_24")
+        stems = {}
+        if split_vocals and waveform is not None:
+            voice = self._voice(waveform, sample_rate, unique_id)
+            if voice is not None:
+                mix = waveform.detach().float().cpu()
+                mix = mix[0] if mix.ndim == 3 else mix
+                voice = voice.detach().float().cpu()
+                if voice.shape[0] != mix.shape[0]:
+                    voice = voice.mean(0, keepdim=True).expand(mix.shape[0], -1)
+                length = min(mix.shape[-1], voice.shape[-1])
+                parts = {
+                    "vocals": voice[:, :length],
+                    "backing": mix[:, :length] - voice[:, :length],
+                }
+                for name, part in parts.items():
+                    path = cache / f"reacomfy_song_{stamp}_{name}.wav"
+                    sf.write(str(path), part.numpy().T, sample_rate, subtype="PCM_24")
+                    stems[name] = str(path)
         abc_path = cache / f"reacomfy_song_{stamp}.abc"
         abc_path.write_text(score, encoding="utf-8")
         payload = {
@@ -2959,6 +3148,8 @@ class ReaperSongLayout:
             "audio_length": round(audio_seconds, 4) if audio_seconds else None,
             "abc_path": str(abc_path),
             "style": style,
+            "arrangement": split_style(style),
+            "stems": stems,
             "lyrics": words,
         }
         payload.update(layout)
@@ -2978,7 +3169,8 @@ class ReaperSongLayout:
             f"Song layout ready: {len(layout['sections'])} sections, {len(layout['lines'])} lyric lines "
             f"({counts.get('fit', 0)} exact, {counts.get('spare', 0) + counts.get('crowd', 0)} approximate), "
             f"{len(layout['chords'])} chords, {layout['bpm']:.2f} BPM, bar 1 at {layout['offset']:.2f} s "
-            f"(placed by {placed_by}). In REAPER: YuE2 / Music > Import song layout."
+            f"(placed by {placed_by}), {len(payload['arrangement']['instruments'])} arrangement parts"
+            f"{', vocal/backing stems' if stems else ''}. In REAPER: YuE2 / Music > Import song layout."
         )
         print("[ReaComfy] " + message)
         return {"ui": {"text": [message]}, "result": (str(manifest), score, words)}
