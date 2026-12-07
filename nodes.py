@@ -2652,25 +2652,48 @@ STYLE_GENERAL_WORDS = (
 """Words that keep a term in the general style line even when it names an instrument too."""
 
 
+CHORD_WORD = re.compile(
+    r"^[a-g](?:#|b|\u266f|\u266d)?(?:m|maj|min|dim|aug|sus|add|\u00b0|\u00f8)?"
+    r"(?:\d+|maj\d+|m\d+|sus\d|add\d+|[b#]\d+)*(?:/[a-g](?:#|b)?)?$"
+)
+"""One chord symbol as written in a style line: em, cmaj7, f#m7b5, g/b."""
+
+
 def split_style(style: str) -> dict:
-    """A YuE2 style line split into ``general`` (genre, mood, voice, tempo) and ``instruments``.
+    """A YuE2 style line split into ``general`` (genre, mood, voice, tempo), ``instruments`` and ``chords``.
 
     Each comma-separated term stays whole, so 'clean guitar chord stabs' is one
     instrument part; sent back by 'Send arrangement plan' the same terms make the
     same style line again. Matching is by word, so 'bassline' is not a bass but
-    'electric bass' is.
+    'electric bass' is. A term made only of chord symbols ('em cmaj7 em cmaj7')
+    is a chord progression written into the style, kept apart in ``chords``.
     """
-    general, instruments = [], []
+    general, instruments, chords = [], [], []
     for piece in re.split(r"[,;\n]", str(style or "")):
         term = " ".join(piece.split()).strip(" .-")
         if not term:
+            continue
+        lowered = term.lower().split()
+        if (
+            lowered
+            and all(CHORD_WORD.match(word) for word in lowered)
+            and (
+                len(lowered) > 1
+                or any(ch.isdigit() or ch == "m" for ch in lowered[0][1:])
+            )
+        ):
+            chords.append(term)
             continue
         words = set(re.findall(r"[\w\-]+", term.lower()))
         if words & set(STYLE_GENERAL_WORDS) or not words & set(STYLE_INSTRUMENT_WORDS):
             general.append(term)
         else:
             instruments.append(term)
-    return {"general": ", ".join(general), "instruments": instruments}
+    return {
+        "general": ", ".join(general),
+        "instruments": instruments,
+        "chords": ", ".join(chords),
+    }
 
 
 def _section_title(name: str) -> str:

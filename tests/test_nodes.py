@@ -849,3 +849,12 @@ def test_arrangement_style_item_joins_the_prefix(nodes, monkeypatch):
     assert nodes.ReaperTextInput().load(field="arrangement", prefix_text="night,") == (
         "night, lofi, soft vocal, piano",
     )
+
+
+def test_split_style_keeps_chord_progressions_apart(nodes):
+    split = nodes.split_style(
+        "english, female voice, downtempo, em cmaj7 em cmaj7, cmaj7 em am7, E, dark"
+    )
+    assert split["instruments"] == []
+    assert split["chords"] == "em cmaj7 em cmaj7, cmaj7 em am7"
+    assert split["general"] == "english, female voice, downtempo, E, dark"
