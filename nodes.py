@@ -2956,6 +2956,14 @@ class ReaperSongLayout:
                         "score only: no audio analysis, bar 1 at 0 s at the score tempo.",
                     },
                 ),
+                "label": ("STRING", {"default": "YuE2 song"}),
+                "include_audio": (
+                    "BOOLEAN",
+                    {
+                        "default": True,
+                        "tooltip": "Also write the song audio so REAPER puts it on the timeline under the layout.",
+                    },
+                ),
                 "style": (
                     "STRING",
                     {
@@ -2978,14 +2986,6 @@ class ReaperSongLayout:
                     {
                         "default": False,
                         "tooltip": "Also split the song into a vocal and a backing stem with YuE2's own voice separator (downloads it once). Instruments cannot be split further: YuE2 makes one mix.",
-                    },
-                ),
-                "label": ("STRING", {"default": "YuE2 song"}),
-                "include_audio": (
-                    "BOOLEAN",
-                    {
-                        "default": True,
-                        "tooltip": "Also write the song audio so REAPER puts it on the timeline under the layout.",
                     },
                 ),
             },
@@ -3043,6 +3043,8 @@ class ReaperSongLayout:
             return None, f"the YuE2 song store is not available ({error})"
         store = songs.store()
         wanted = str(wanted or "").strip()
+        if wanted.lower() in ("false", "true", "none", "0", "1"):
+            wanted = ""  # a value from an older layout of this node's widgets
         if wanted:
             if wanted.lower() == "latest":
                 rows = [row for row in songs.listing() if row.get("bars")]
