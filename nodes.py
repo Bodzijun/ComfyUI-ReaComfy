@@ -2243,7 +2243,14 @@ class ReaperTextInput:
             "required": {},
             "optional": {
                 "field": (
-                    ["text", "lyrics", "chords", "chords_timed", "arrangement", "arrangement_sections"],
+                    [
+                        "text",
+                        "lyrics",
+                        "chords",
+                        "chords_timed",
+                        "arrangement",
+                        "arrangement_sections",
+                    ],
                     {"default": "text"},
                 ),
                 "prefix_text": ("STRING", {"multiline": True, "default": ""}),
@@ -2301,7 +2308,10 @@ class ReaperTextInput:
                 text = str(data.get("chords", data.get("text", "")) or "")
             elif field == "lyrics" and source == "regions":
                 text = str(data.get("text", "") or "")
-            elif field in ("arrangement", "arrangement_sections") and source == "arrangement":
+            elif (
+                field in ("arrangement", "arrangement_sections")
+                and source == "arrangement"
+            ):
                 text = str(data.get("text", "") or "")
         text_path = (
             data.get("lyrics_text_path") if field == "lyrics" else data.get("text_path")
@@ -2514,6 +2524,464 @@ class ReaperScoreOutput:
                 str(manifest),
             ),
         }
+
+
+SONG_LAYOUT_PLACEMENTS = ["mix (fast)", "voice (most accurate)", "score only"]
+
+
+def _section_title(name: str) -> str:
+    clean = " ".join(str(name or "").replace("_", " ").replace("-", " ").split())
+    return clean.title() if clean else "Section"
+
+
+def _lyric_tags(lyrics: str) -> dict:
+    """The raw tag ('Verse 1', 'Chorus') each written line of the lyrics sits under, by line number."""
+    tags = {}
+    current = ""
+    tag_pattern = re.compile(r"^\[\s*([^\]]*?)\s*\]$")
+    for number, raw in enumerate(str(lyrics or "").splitlines()):
+        found = tag_pattern.match(raw.strip())
+        if found:
+            current = found.group(1)
+            continue
+        tags[number] = current
+    return tags
+
+
+def build_song_layout(
+    score: str, lyrics: str, offset=0.0, rate=1.0, placed_by="score", audio_seconds=None
+) -> dict:
+    """Where a YuE2 song's bars, sections, lyric lines, syllables and chords fall, in seconds of its audio.
+
+    Audio seconds = ``offset`` + ``rate`` * score seconds (the grid YuE2's own
+    track editor measures). The lyrics are laid on the vocal notes by order,
+    the way YuE2's piano roll draws them (``yue2_comfy.underlay``).
+    """
+    if not ensure_yue2_path():
+        raise ImportError("Song layout " + YUE2_PACK_HINT)
+    from yue2_comfy import notation, underlay
+    from yue2_comfy.inpaint import grid as yue2_grid
+    from yue2_comfy.midi.export import chord_pitches
+
+    sheet = notation.read(str(score))
+    clock = yue2_grid.Grid(
+        offset=float(offset),
+        rate=float(rate),
+        tick=yue2_grid.tick_seconds(sheet),
+        starts=yue2_grid.starts_of(sheet),
+        by_voice=placed_by == "voice",
+    )
+
+    def seconds(ticks):
+        return round(clock.seconds(ticks), 4)
+
+    from yue2_comfy.constants import FRAME_SECONDS
+
+    frames = int(
+        round(
+            (audio_seconds if audio_seconds else clock.seconds(sheet["total"]))
+            / FRAME_SECONDS
+        )
+    )
+    drawn = yue2_grid.layout(sheet, clock, frames)
+    per_quarter = sheet["per_quarter"]
+
+    meters = []
+    for index, bar in enumerate(sheet["bars"]):
+        if not meters or meters[-1]["meter"] != bar["meter"]:
+            numerator, denominator = (int(part) for part in bar["meter"].split("/"))
+            meters.append(
+                {
+                    "bar": index,
+                    "time": round(clock.at(index), 4),
+                    "meter": bar["meter"],
+                    "num": numerator,
+                    "den": denominator,
+                }
+            )
+
+    vocal = sorted(
+        sheet["notes"]["Vocal"], key=lambda note: (note["start"], note["pitch"])
+    )
+    lines = []
+    syllables = {}
+    laid = None
+    if str(lyrics or "").strip():
+        text = str(lyrics)
+        if not re.search(r"^\s*\[[^\]]*\]\s*$", text, flags=re.M):
+            text = "[Verse]\n" + text
+        laid = underlay.lay(sheet, text)
+        if laid["bare"]:
+            # A score that names no section: lay every line along the whole tune.
+            rows = [row for _label, block in underlay.blocks_of(text) for row in block]
+            spans = underlay.cut(
+                vocal, [len(row["parts"]) for row in rows], 0, len(vocal), per_quarter
+            )
+            laid["lines"] = []
+            for row, (low, high) in zip(rows, spans):
+                held = high - low
+                kind = (
+                    underlay.FIT
+                    if held == len(row["parts"])
+                    else underlay.SPARE
+                    if held > len(row["parts"])
+                    else underlay.CROWD
+                )
+                laid["lines"].append(
+                    {
+                        "line": row["line"],
+                        "text": row["text"],
+                        "first": low,
+                        "stop": high,
+                        "syllables": len(row["parts"]),
+                        "notes": held,
+                        "kind": kind,
+                    }
+                )
+                for place in range(min(held, len(row["parts"]))):
+                    on = (
+                        row["parts"][place:]
+                        if place == held - 1
+                        else row["parts"][place : place + 1]
+                    )
+                    laid["notes"].append(
+                        [low + place, len(laid["lines"]) - 1, underlay._shown(on)]
+                    )
+        tags = _lyric_tags(text)
+        previous_end = None
+        for row in laid["lines"]:
+            entry = {
+                "text": row["text"],
+                "tag": tags.get(row["line"], ""),
+                "kind": row["kind"],
+                "syllables": row["syllables"],
+                "notes": row["notes"],
+            }
+            if row["notes"] > 0:
+                first = vocal[row["first"]]
+                last = vocal[row["stop"] - 1]
+                entry["start"] = seconds(first["start"])
+                entry["end"] = seconds(last["start"] + last["length"])
+            elif previous_end is not None:
+                entry["start"] = previous_end
+                entry["end"] = round(previous_end + 1.0, 4)
+            else:
+                entry["start"] = seconds(0)
+                entry["end"] = round(entry["start"] + 1.0, 4)
+            previous_end = entry["end"]
+            lines.append(entry)
+        for note_index, _line_index, shown in laid["notes"]:
+            syllables[note_index] = shown
+
+    sections = []
+    for index, section in enumerate(drawn["sections"]):
+        opening = section["sung"] if section["sung"] is not None else section["start"]
+        opening = min(opening, section["start"])
+        following = (
+            drawn["sections"][index + 1] if index + 1 < len(drawn["sections"]) else None
+        )
+        if following is not None:
+            closing = (
+                following["sung"]
+                if following["sung"] is not None
+                else following["start"]
+            )
+            closing = min(closing, following["start"])
+        else:
+            closing = section["end"]
+        inside = [
+            line for line in lines if opening - 1e-3 <= line["start"] < closing - 1e-3
+        ]
+        tag = next((line["tag"] for line in inside if line["tag"]), "")
+        sections.append(
+            {
+                "name": tag or _section_title(section["name"]),
+                "score_name": section["name"],
+                "start": section["start"],
+                "end": section["end"],
+                "sung": section["sung"],
+                "bar": section["bar"],
+                "bars": section["bars"],
+                "lines": len(inside),
+            }
+        )
+        for line in inside:
+            line["section"] = len(sections) - 1
+
+    def note_list(name, words=None):
+        found = []
+        ordered = sorted(
+            sheet["notes"][name], key=lambda note: (note["start"], note["pitch"])
+        )
+        for index, note in enumerate(ordered):
+            entry = {
+                "start": seconds(note["start"]),
+                "end": seconds(note["start"] + note["length"]),
+                "pitch": int(note["pitch"]),
+            }
+            if words is not None and index in words:
+                entry["text"] = words[index]
+            found.append(entry)
+        return found
+
+    chords = []
+    for index, chord in enumerate(sheet["chords"]):
+        stop = (
+            sheet["chords"][index + 1]["start"]
+            if index + 1 < len(sheet["chords"])
+            else sheet["total"]
+        )
+        if stop <= chord["start"]:
+            continue
+        if chords and chords[-1]["name"] == chord["name"]:
+            chords[-1]["end"] = seconds(stop)
+            continue
+        try:
+            pitches = chord_pitches(chord["name"])
+        except ValueError:
+            pitches = []
+        chords.append(
+            {
+                "start": seconds(chord["start"]),
+                "end": seconds(stop),
+                "name": chord["name"],
+                "pitches": pitches,
+            }
+        )
+
+    return {
+        "bpm": round(float(sheet["bpm"]) / float(rate), 4),
+        "score_bpm": float(sheet["bpm"]),
+        "offset": round(float(offset), 4),
+        "rate": round(float(rate), 6),
+        "placed_by": placed_by,
+        "song_end": seconds(sheet["total"]),
+        "time_signatures": meters,
+        "bars": drawn["bars"],
+        "sections": sections,
+        "lines": lines,
+        "lyrics_paired": bool(laid["paired"]) if laid else None,
+        "line_counts": dict(laid["counts"]) if laid else {},
+        "notes": {"Vocal": note_list("Vocal", syllables), "Ins": note_list("Ins")},
+        "chords": chords,
+    }
+
+
+class ReaperSongLayout:
+    DESCRIPTION = (
+        "Brings a finished YuE2 song back to REAPER laid out like the ReaComfy song template: sections as regions, "
+        "one Lyrics item per sung line, a Chords track, the vocal melody as MIDI with its syllables, the song tempo "
+        "and the audio, all at the times the song really sings them. Inputs: audio (the YuE2 song; its score and "
+        "lyrics are recalled from YuE2's song store when it made the song), or score_abc and lyrics pasted from "
+        "YuE2. placement: how the score is laid on the audio. Then press 'Import song layout' in the REAPER launcher."
+    )
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {
+            "required": {},
+            "optional": {
+                "audio": (
+                    "AUDIO",
+                    {
+                        "tooltip": "The finished YuE2 song (e.g. Load Audio of the FLAC it saved, or YuE2 Generate Song's audio)."
+                    },
+                ),
+                "score_abc": (
+                    "STRING",
+                    {
+                        "multiline": True,
+                        "default": "",
+                        "tooltip": "YuE2 ABC score. Leave empty to recall it from the song store by the audio.",
+                    },
+                ),
+                "lyrics": (
+                    "STRING",
+                    {
+                        "multiline": True,
+                        "default": "",
+                        "tooltip": "Section-tagged lyrics. Leave empty to recall them by the audio.",
+                    },
+                ),
+                "placement": (
+                    SONG_LAYOUT_PLACEMENTS,
+                    {
+                        "default": SONG_LAYOUT_PLACEMENTS[0],
+                        "tooltip": "How the score is placed on the audio. YuE2 never starts the first bar at 0 s and sings a little off its score tempo. "
+                        "mix: measured from the song itself (seconds). voice: separates the voice first, the way YuE2 Edit Track does (downloads the separator once; best for long instrumental intros). "
+                        "score only: no audio analysis, bar 1 at 0 s at the score tempo.",
+                    },
+                ),
+                "label": ("STRING", {"default": "YuE2 song"}),
+                "include_audio": (
+                    "BOOLEAN",
+                    {
+                        "default": True,
+                        "tooltip": "Also write the song audio so REAPER puts it on the timeline under the layout.",
+                    },
+                ),
+            },
+            "hidden": {"unique_id": "UNIQUE_ID"},
+        }
+
+    RETURN_TYPES = ("STRING", "STRING", "STRING")
+    RETURN_NAMES = ("manifest_path", "score_abc", "lyrics")
+    FUNCTION = "build"
+    OUTPUT_NODE = True
+    CATEGORY = "REAPER AI/YuE2"
+
+    @staticmethod
+    def _waveform(audio):
+        waveform = audio["waveform"]
+        if waveform.ndim == 3:
+            waveform = waveform[:1]
+        return waveform
+
+    def _measure(self, sheet, waveform, sample_rate, placement, key, unique_id):
+        """``(offset, rate, placed_by)`` of the score on the song's audio."""
+        from yue2_comfy.inpaint import grid as yue2_grid
+
+        if key:
+            try:
+                from yue2_comfy import edit_track
+
+                kept = edit_track._grid_read(key, sheet)
+                if kept is not None:
+                    return kept.offset, kept.rate, "voice" if kept.by_voice else "mix"
+            except Exception:
+                pass
+        mono = waveform[0] if waveform.ndim == 3 else waveform
+        voice = None
+        if placement.startswith("voice"):
+            try:
+                from yue2_comfy.vocals_only import separator_weights, voice_of
+
+                path = separator_weights({}, unique_id, None)
+                voice = voice_of(
+                    {"waveform": waveform, "sample_rate": sample_rate},
+                    {},
+                    unique_id,
+                    None,
+                    path=path,
+                )["waveform"]
+                voice = voice[0] if voice.ndim == 3 else voice
+            except Exception as error:
+                print(
+                    f"[ReaComfy] Song layout: voice separation failed ({error}); placing by the mix."
+                )
+                voice = None
+        clock = yue2_grid.measured(sheet, mono, sample_rate, voice=voice)
+        if key and clock.by_voice:
+            try:
+                from yue2_comfy import edit_track
+
+                edit_track._grid_keep(key, clock)
+            except Exception:
+                pass
+        return clock.offset, clock.rate, "voice" if clock.by_voice else "mix"
+
+    def build(
+        self,
+        audio=None,
+        score_abc="",
+        lyrics="",
+        placement=SONG_LAYOUT_PLACEMENTS[0],
+        label="YuE2 song",
+        include_audio=True,
+        unique_id=None,
+    ):
+        if not ensure_yue2_path():
+            raise ImportError("REAPER Song Layout " + YUE2_PACK_HINT)
+        from yue2_comfy import notation
+
+        score = str(score_abc or "").strip()
+        words = str(lyrics or "").strip()
+        style = ""
+        key = None
+        recalled = False
+        waveform = None
+        sample_rate = None
+        if audio is not None:
+            waveform = self._waveform(audio)
+            sample_rate = int(audio["sample_rate"])
+            try:
+                from yue2_comfy import songs
+
+                key = songs.key(waveform, sample_rate)
+                song = songs.recall(waveform, sample_rate)
+            except Exception as error:
+                print(
+                    f"[ReaComfy] Song layout: YuE2 song store not available ({error})."
+                )
+                song = None
+            if song is not None:
+                recalled = True
+                style = song.style or ""
+                if not score:
+                    score = (song.score or "").strip()
+                if not words:
+                    words = (song.lyrics or "").strip()
+        if not score:
+            raise ValueError(
+                "No YuE2 score for this song. YuE2 remembers the songs it sang, but this audio is not one of them "
+                "(an MP3, an edited or re-exported file has another fingerprint). Connect YuE2's score_abc "
+                "(or paste the ABC from the YuE2 song editor) and the lyrics."
+            )
+        sheet = notation.read(score)
+        audio_seconds = None
+        if waveform is not None:
+            audio_seconds = waveform.shape[-1] / float(sample_rate)
+        if waveform is None or placement == "score only":
+            offset, rate, placed_by = 0.0, 1.0, "score"
+        else:
+            offset, rate, placed_by = self._measure(
+                sheet, waveform, sample_rate, placement, key, unique_id
+            )
+        layout = build_song_layout(score, words, offset, rate, placed_by, audio_seconds)
+
+        cache = cache_dir()
+        stamp = time.strftime("%Y%m%d_%H%M%S")
+        audio_path = None
+        if include_audio and waveform is not None:
+            audio_path = cache / f"reacomfy_song_{stamp}.wav"
+            samples = waveform.detach().float().cpu()
+            if samples.ndim == 3:
+                samples = samples[0]
+            sf.write(str(audio_path), samples.numpy().T, sample_rate, subtype="PCM_24")
+        abc_path = cache / f"reacomfy_song_{stamp}.abc"
+        abc_path.write_text(score, encoding="utf-8")
+        payload = {
+            "status": "complete",
+            "kind": "song_layout",
+            "label": label,
+            "recalled": recalled,
+            "audio_path": str(audio_path) if audio_path else None,
+            "audio_length": round(audio_seconds, 4) if audio_seconds else None,
+            "abc_path": str(abc_path),
+            "style": style,
+            "lyrics": words,
+        }
+        payload.update(layout)
+        manifest = cache / "reacomfy_song_layout.json"
+        manifest.write_text(
+            json.dumps(payload, ensure_ascii=False, indent=1), encoding="utf-8"
+        )
+        fallback = Path.home() / "REAPER_AI_CACHE"
+        fallback.mkdir(parents=True, exist_ok=True)
+        fallback_manifest = fallback / "reacomfy_song_layout.json"
+        if fallback_manifest.resolve() != manifest.resolve():
+            fallback_manifest.write_text(
+                manifest.read_text(encoding="utf-8"), encoding="utf-8"
+            )
+        counts = layout.get("line_counts") or {}
+        message = (
+            f"Song layout ready: {len(layout['sections'])} sections, {len(layout['lines'])} lyric lines "
+            f"({counts.get('fit', 0)} exact, {counts.get('spare', 0) + counts.get('crowd', 0)} approximate), "
+            f"{len(layout['chords'])} chords, {layout['bpm']:.2f} BPM, bar 1 at {layout['offset']:.2f} s "
+            f"(placed by {placed_by}). In REAPER: YuE2 / Music > Import song layout."
+        )
+        print("[ReaComfy] " + message)
+        return {"ui": {"text": [message]}, "result": (str(manifest), score, words)}
 
 
 class ReaperMidiOutput:
@@ -2804,7 +3272,14 @@ class ReaperChordsToABC:
     FUNCTION = "merge"
     CATEGORY = "REAPER AI/YuE2"
 
-    def merge(self, score_abc, chords, without_melody="YuE2 writes the melody", bpm=92, key="C"):
+    def merge(
+        self,
+        score_abc,
+        chords,
+        without_melody="YuE2 writes the melody",
+        bpm=92,
+        key="C",
+    ):
         """Put REAPER chords on the bars of the vocal voice.
 
         With no score (no MIDI melody sent) it builds a chord-only score from
@@ -2819,7 +3294,9 @@ class ReaperChordsToABC:
         from fractions import Fraction
 
         if not str(score_abc or "").strip():
-            if not str(chords or "").strip() or not str(without_melody).startswith("chord-only"):
+            if not str(chords or "").strip() or not str(without_melody).startswith(
+                "chord-only"
+            ):
                 return ("",)
             try:
                 return ReaperChordsOnlyToABC().build(
@@ -2849,8 +3326,12 @@ class ReaperChordsToABC:
         meter = re.search(r"^M:\s*(\d+)/(\d+)", text, re.M)
         unit = re.search(r"^L:\s*(\d+)/(\d+)", text, re.M)
         bpm = float(tempo.group(1)) if tempo else 120.0
-        bar_len = Fraction(int(meter.group(1)), int(meter.group(2))) if meter else Fraction(1)
-        unit_len = Fraction(int(unit.group(1)), int(unit.group(2))) if unit else Fraction(1, 8)
+        bar_len = (
+            Fraction(int(meter.group(1)), int(meter.group(2))) if meter else Fraction(1)
+        )
+        unit_len = (
+            Fraction(int(unit.group(1)), int(unit.group(2))) if unit else Fraction(1, 8)
+        )
         bar_seconds = float(bar_len * 4) * 60.0 / bpm
         rest_units = bar_len / unit_len
         full_rest = "z" + (str(rest_units) if rest_units != 1 else "")
@@ -3050,7 +3531,11 @@ class ReaperChordsOnlyToABC:
 
         key = str(key or "C").strip() or "C"
         output = [
-            "X:1", "T:", "M:4/4", "L:1/16", f"Q:1/4={int(bpm)}",
+            "X:1",
+            "T:",
+            "M:4/4",
+            "L:1/16",
+            f"Q:1/4={int(bpm)}",
             'V: Vocal clef=treble name="Vocal Melody" snm="Vocal"',
             'V: Ins clef=treble name="Ins Melody" snm="Inst."',
             f"K:{key}",
@@ -5138,6 +5623,7 @@ NODE_CLASS_MAPPINGS = {
     "REAPERMidiToScore": ReaperMidiToScore,
     "REAPERScoreOutput": ReaperScoreOutput,
     "REAPERMidiOutput": ReaperMidiOutput,
+    "REAPERSongLayout": ReaperSongLayout,
     "REAPERVideoOutput": ReaperVideoOutput,
     "REAPERTextOutput": ReaperTextOutput,
     "REAPERChordsToABC": ReaperChordsToABC,
@@ -5165,6 +5651,7 @@ NODE_DISPLAY_NAME_MAPPINGS = {
     "REAPERMidiToScore": "REAPER MIDI → YuE2 Score",
     "REAPERScoreOutput": "REAPER Score Output",
     "REAPERMidiOutput": "REAPER MIDI Output",
+    "REAPERSongLayout": "REAPER Song Layout (YuE2 song → REAPER)",
     "REAPERVideoOutput": "REAPER Video Output",
     "REAPERTextOutput": "REAPER Text Output (SRT / Notes / Markers)",
     "REAPERChordsToABC": "REAPER Chords → ABC",

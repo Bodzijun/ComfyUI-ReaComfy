@@ -1,4 +1,4 @@
-# ComfyUI-ReaComfy — REAPER Bridge nodes (ReaComfy 0.6.4)
+# ComfyUI-ReaComfy — REAPER Bridge nodes (ReaComfy 0.6.5)
 
 ComfyUI custom nodes that exchange audio, MIDI, text and video with the active
 REAPER project. They are the ComfyUI half of
@@ -207,6 +207,24 @@ case: what you export from REAPER decides the scenario. Lyrics and chords
 give a chord-only score on your bars and regions; a MIDI melody is sung with
 the lyrics laid along it; with neither, YuE2 writes its own score; with no
 lyrics it is an instrumental.
+
+**Bring a finished YuE2 song back into REAPER.** `REAPER Song Layout (YuE2 song → REAPER)`
+(`example_workflows/reaper_yue2_song_to_reaper.json`) takes the song's audio: Load
+Audio of the FLAC YuE2 saved, or YuE2 Generate Song's `audio`. YuE2 remembers the
+songs it sang, so the score and the lyrics are recalled from the audio; for a song
+it does not know (an MP3, a re-exported file) connect or paste `score_abc` and
+`lyrics`. The node measures where the score sits on the audio the way YuE2's own
+track editor does (YuE2 never starts bar 1 at 0 s and sings a little off its score
+tempo), lays the lyrics on the vocal notes by order the way YuE2's piano roll draws
+them, and writes `reacomfy_song_layout.json`. In REAPER, **YuE2 / Music → Import
+song layout** then builds the template: the tempo and meter, sections as regions,
+one `Lyrics` item per sung line (tinted when a line has more or fewer notes than
+syllables, so its timing is approximate), a `Chords` track from the score's chord
+symbols, `Melody` as MIDI with each syllable as a lyric event, `Ins melody`,
+`Chord pads` and the audio itself. Edit it and send it back with the same tab.
+`placement`: `mix` measures from the song (seconds), `voice` separates the voice
+first like YuE2 Edit Track (best after long instrumental intros; downloads the
+separator once), `score only` skips the audio.
 
 `REAPER Input` reads `reaper_to_comfy.json` and returns an AUDIO object. It invalidates its ComfyUI cache when the REAPER manifest changes, so a new source file is processed on the next queue. `REAPER Text Input` can select the generic text, lyrics, chords, or arrangement field from a combined YuE2 manifest.
 `REAPER Reference Input` reads the separate `reference_path` written by ReaComfy's **Send reference audio** action and returns it as AUDIO for reference-based processing.

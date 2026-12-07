@@ -761,3 +761,43 @@ def test_pick_text_prefers_first_non_empty(nodes):
     assert pick("a", "b") == ("a",)
     assert pick("  ", "b") == ("b",)
     assert pick(None, None) == ("",)
+
+
+SONG_SCORE = """X:1
+T:
+M:4/4
+L:1/32
+Q:1/4=120
+V: Vocal clef=treble name="Vocal Melody" snm="Vocal"
+V: Ins clef=treble name="Ins Melody" snm="Inst."
+K:C
+% intro
+V: Vocal
+"C"z32|"G"z32|
+V: Ins
+c8e8g8c'8|B8d8g8b8|
+% verse
+V: Vocal
+"C"c8d8e8f8|"G"g16z16|"Am"a8g8f8e8|"F"d16z16|
+V: Ins
+Z4|
+"""
+
+
+def test_song_layout_places_lines_sections_and_chords(nodes):
+    """Needs pytraveler/YuE2-ComfyUI importable (e.g. PYTHONPATH=path/to/YuE2-ComfyUI)."""
+    import pytest
+
+    pytest.importorskip("yue2_comfy.underlay")
+    nodes.ensure_yue2_path = lambda: True
+    lyrics = "[Verse 1]\nSing a little song\nLa la la la la"
+    layout = nodes.build_song_layout(SONG_SCORE, lyrics, offset=1.5, rate=1.0)
+    assert layout["bpm"] == 120
+    assert [s["name"] for s in layout["sections"]] == ["Intro", "Verse 1"]
+    assert layout["sections"][1]["start"] == 1.5 + 4.0
+    first, second = layout["lines"]
+    assert first["text"] == "Sing a little song" and first["start"] == 5.5
+    assert second["start"] >= first["end"]
+    assert [c["name"] for c in layout["chords"]][:2] == ["C", "G"]
+    sung = [n for n in layout["notes"]["Vocal"] if n.get("text")]
+    assert sung[0]["text"] == "Sing"
