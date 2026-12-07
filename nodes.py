@@ -2964,6 +2964,15 @@ class ReaperSongLayout:
                         "tooltip": "YuE2 style line. Leave empty to recall it by the audio. Its instruments become tracks in the Arrangement folder, the rest (genre, voice, tempo) the folder's Style item.",
                     },
                 ),
+                "song": (
+                    "STRING",
+                    {
+                        "default": "",
+                        "tooltip": "Which song YuE2 remembers to take the score, lyrics and style from. Empty: found by the audio "
+                        "(exactly, or else the remembered song of the same length). 'latest': the song YuE2 made last. "
+                        "Or paste a key (the long hex name) from YuE2's Saved songs window.",
+                    },
+                ),
                 "split_vocals": (
                     "BOOLEAN",
                     {
@@ -3019,6 +3028,69 @@ class ReaperSongLayout:
         self._voice_cache = (waveform, voice)
         return voice
 
+    @staticmethod
+    def _remembered(waveform, sample_rate, wanted):
+        """``((key, Song), how)`` of the YuE2 song to lay out, or ``(None, why not)``.
+
+        By the key or 'latest' when asked; otherwise by the audio's fingerprint,
+        and when that misses (a FLAC saved another way, an MP3, a resampled or
+        trimmed file) by length: the remembered song as long as the audio,
+        within half a second, the newest of them.
+        """
+        try:
+            from yue2_comfy import songs
+        except Exception as error:
+            return None, f"the YuE2 song store is not available ({error})"
+        store = songs.store()
+        wanted = str(wanted or "").strip()
+        if wanted:
+            if wanted.lower() == "latest":
+                rows = [row for row in songs.listing() if row.get("bars")]
+                rows.sort(key=lambda row: row.get("created", 0), reverse=True)
+                if not rows:
+                    return None, "YuE2 remembers no song with a score"
+                key = rows[0]["key"]
+            else:
+                key = wanted.lower()
+                if not songs.is_key(key):
+                    return None, f"'{wanted}' is not a song key (64 hex characters)"
+            record = store.get(key)
+            if record is None:
+                return None, f"YuE2 no longer remembers song {key[:12]}"
+            return (songs.canonical(key), record), (
+                "the latest song" if wanted.lower() == "latest" else "by key"
+            )
+        if waveform is None:
+            return None, "no audio and no song key"
+        try:
+            key = songs.key(waveform, sample_rate)
+            record = store.get(key)
+        except Exception as error:
+            return None, f"the audio could not be matched ({error})"
+        if record is not None:
+            return (key, record), "matched by the audio"
+        seconds = waveform.shape[-1] / float(sample_rate)
+        rows = [
+            row
+            for row in songs.listing()
+            if row.get("bars") and abs(float(row.get("seconds") or 0) - seconds) <= 0.5
+        ]
+        rows.sort(
+            key=lambda row: (
+                abs(float(row.get("seconds") or 0) - seconds),
+                -float(row.get("created") or 0),
+            )
+        )
+        if rows:
+            record = store.get(rows[0]["key"])
+            if record is not None:
+                more = f", {len(rows) - 1} more of that length" if len(rows) > 1 else ""
+                return (rows[0]["key"], record), f"same length as the audio{more}"
+        return None, (
+            f"YuE2 remembers no song like this audio ({seconds:.1f} s; "
+            f"{len(songs.listing())} songs in ComfyUI/user/yue2_comfy/songs)"
+        )
+
     def _measure(self, sheet, waveform, sample_rate, placement, key, unique_id):
         """``(offset, rate, placed_by)`` of the score on the song's audio."""
         from yue2_comfy.inpaint import grid as yue2_grid
@@ -3059,6 +3131,7 @@ class ReaperSongLayout:
         unique_id=None,
         style="",
         split_vocals=False,
+        song="",
     ):
         if not ensure_yue2_path():
             raise ImportError("REAPER Song Layout " + YUE2_PACK_HINT)
@@ -3074,29 +3147,41 @@ class ReaperSongLayout:
         if audio is not None:
             waveform = self._waveform(audio)
             sample_rate = int(audio["sample_rate"])
-            try:
-                from yue2_comfy import songs
+        remembered, how = self._remembered(waveform, sample_rate, song)
+        if remembered is not None:
+            key, record = remembered
+            recalled = True
+            print(f"[ReaComfy] Song layout: YuE2 song {key[:12]} ({how}).")
+            if not style:
+                style = (record.style or "").strip()
+            if not score:
+                score = (record.score or "").strip()
+            if not words:
+                words = (record.lyrics or "").strip()
+            if waveform is None:
+                # No audio joined: use the sound YuE2 keeps beside the song, if it keeps one.
+                try:
+                    from yue2_comfy import songs
 
-                key = songs.key(waveform, sample_rate)
-                song = songs.recall(waveform, sample_rate)
-            except Exception as error:
-                print(
-                    f"[ReaComfy] Song layout: YuE2 song store not available ({error})."
+                    kept = songs.sound_of(key)
+                except Exception:
+                    kept = None
+                if kept is not None:
+                    waveform = self._waveform(kept)
+                    sample_rate = int(kept["sample_rate"])
+            if not score:
+                raise ValueError(
+                    f"YuE2 remembers this song ({how}), but it was sung without a score (cot 'off'), so there are "
+                    "no bars, sections or chords to lay out. Paste a score into score_abc (for example from "
+                    "YuE2 Transcribe), or sing the song again with a score."
                 )
-                song = None
-            if song is not None:
-                recalled = True
-                if not style:
-                    style = (song.style or "").strip()
-                if not score:
-                    score = (song.score or "").strip()
-                if not words:
-                    words = (song.lyrics or "").strip()
         if not score:
             raise ValueError(
-                "No YuE2 score for this song. YuE2 remembers the songs it sang, but this audio is not one of them "
-                "(an MP3, an edited or re-exported file has another fingerprint). Connect YuE2's score_abc "
-                "(or paste the ABC from the YuE2 song editor) and the lyrics."
+                "No YuE2 score for this song: "
+                + how
+                + ". Set 'song' to 'latest' (the song YuE2 made last) or to "
+                "the song's key from YuE2's Saved songs window, or paste the ABC into score_abc and the lyrics "
+                "into lyrics."
             )
         sheet = notation.read(score)
         audio_seconds = None
