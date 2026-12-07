@@ -2,6 +2,17 @@
 
 All notable changes to ReaComfy are documented here.
 
+## [0.6.6] - 2026-12-07
+
+### Added
+
+- `REAPER Song Layout` brings the arrangement back too: the song's YuE2 style line is split into instrument parts and a general part (genre, mood, voice, tempo), written as `arrangement` in the layout. REAPER (ReaComfy 0.5.7) builds an `Arrangement` folder from it in the format **Send arrangement plan** reads, so the style line goes back to YuE2 as it came. New `style` input for songs YuE2 does not remember.
+- `REAPER Song Layout`: `split_vocals` (off by default) also writes a vocal and a backing stem made with YuE2's own voice separator.
+- `REAPER Text Input` (`arrangement`): the Arrangement folder's own `Style` item is added after `prefix_text`.
+- `REAPER Song Layout`: a chord progression written into the style line ('em cmaj7 em cmaj7') is kept apart from the genre and mood (`arrangement.chords`) instead of filling the Style item.
+- `REAPER Song Layout` runs on every queue (so `latest` follows new songs), takes a song of the same length only when its kept sound matches the audio (or it is the only one of that length), and says which song it used and its first lyric line. The layout carries a `created` time.
+- `REAPER Song Layout`: new `song` input. Empty finds the song by the audio, and when the exact fingerprint misses (a FLAC saved another way, an MP3, a resampled file) by length among the songs YuE2 remembers; `latest` takes the song YuE2 made last; a key from YuE2's Saved songs window takes that song. With no audio joined it uses the sound YuE2 keeps beside the song. Clearer errors: how many songs YuE2 remembers, and songs sung without a score (cot off).
+
 ## [0.6.5] - 2026-12-07
 
 ### Added

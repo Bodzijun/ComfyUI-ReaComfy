@@ -81,7 +81,10 @@
     "",
     "mix (fast)",
     "YuE2 song",
-    true
+    true,
+    "",
+    "",
+    false
    ]
   }
  ],
