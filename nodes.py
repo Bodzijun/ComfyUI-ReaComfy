@@ -2934,6 +2934,31 @@ def build_song_layout(
     }
 
 
+def _envelope_likeness(first, first_rate, second, second_rate) -> float:
+    """How alike two recordings' loudness curves are, -1 to 1 (Pearson, 50 frames a second).
+
+    Survives what breaks YuE2's exact fingerprint: resampling, lossy codecs,
+    a different bit depth or a small gain change.
+    """
+
+    def curve(waveform, rate):
+        mono = waveform.detach().float().cpu().reshape(-1, waveform.shape[-1]).mean(0)
+        hop = max(1, int(rate) // 50)
+        frames = mono.shape[-1] // hop
+        if frames < 10:
+            return None
+        return mono[: frames * hop].reshape(frames, hop).pow(2).mean(1).sqrt()
+
+    a, b = curve(first, first_rate), curve(second, second_rate)
+    if a is None or b is None:
+        return -1.0
+    count = min(a.shape[0], b.shape[0])
+    a, b = a[:count], b[:count]
+    a, b = a - a.mean(), b - b.mean()
+    scale = float((a.norm() * b.norm()).clamp_min(1e-9))
+    return float((a * b).sum()) / scale
+
+
 class ReaperSongLayout:
     DESCRIPTION = (
         "Brings a finished YuE2 song back to REAPER laid out like the ReaComfy song template: sections as regions, "
@@ -3018,6 +3043,12 @@ class ReaperSongLayout:
     RETURN_TYPES = ("STRING", "STRING", "STRING")
     RETURN_NAMES = ("manifest_path", "score_abc", "lyrics")
     FUNCTION = "build"
+
+    @classmethod
+    def IS_CHANGED(cls, **_kwargs):
+        """Run every time: 'latest' and the song store change without the inputs changing."""
+        return float("nan")
+
     OUTPUT_NODE = True
     CATEGORY = "REAPER AI/YuE2"
 
@@ -3106,11 +3137,37 @@ class ReaperSongLayout:
                 -float(row.get("created") or 0),
             )
         )
-        if rows:
-            record = store.get(rows[0]["key"])
+        unheard = []
+        for row in rows:
+            try:
+                kept = songs.sound_of(row["key"])
+            except Exception:
+                kept = None
+            if kept is None:
+                unheard.append(row)
+                continue
+            likeness = _envelope_likeness(
+                waveform, sample_rate, kept["waveform"], int(kept["sample_rate"])
+            )
+            if likeness >= 0.8:
+                record = store.get(row["key"])
+                if record is not None:
+                    return (row["key"], record), (
+                        f"same length and sound as the audio ({likeness:.2f})"
+                    )
+        if len(unheard) == 1 and len(rows) == 1:
+            record = store.get(unheard[0]["key"])
             if record is not None:
-                more = f", {len(rows) - 1} more of that length" if len(rows) > 1 else ""
-                return (rows[0]["key"], record), f"same length as the audio{more}"
+                return (unheard[0]["key"], record), (
+                    "the only remembered song of this length (not checked by sound: "
+                    "YuE2 kept no sound for it) - if this is the wrong song, set 'song'"
+                )
+        if rows:
+            return None, (
+                f"{len(rows)} remembered song(s) are as long as this audio ({seconds:.1f} s) but none could be "
+                "confirmed by sound, so none is taken. Pick it in 'song': its key from YuE2's Saved songs "
+                "window, or 'latest'"
+            )
         return None, (
             f"YuE2 remembers no song like this audio ({seconds:.1f} s; "
             f"{len(songs.listing())} songs in ComfyUI/user/yue2_comfy/songs)"
@@ -3252,8 +3309,11 @@ class ReaperSongLayout:
         payload = {
             "status": "complete",
             "kind": "song_layout",
+            "created": time.time(),
             "label": label,
             "recalled": recalled,
+            "song_key": key or "",
+            "song_found": how if recalled else "",
             "audio_path": str(audio_path) if audio_path else None,
             "audio_length": round(audio_seconds, 4) if audio_seconds else None,
             "abc_path": str(abc_path),
@@ -3282,6 +3342,16 @@ class ReaperSongLayout:
             f"(placed by {placed_by}), {len(payload['arrangement']['instruments'])} arrangement parts"
             f"{', vocal/backing stems' if stems else ''}. In REAPER: YuE2 / Music > Import song layout."
         )
+        if recalled:
+            first_line = next(
+                (
+                    line.strip()
+                    for line in words.splitlines()
+                    if line.strip() and not line.strip().startswith("[")
+                ),
+                "",
+            )
+            message += f' Song {str(key)[:12]}: {how}; first line: "{first_line[:60]}".'
         print("[ReaComfy] " + message)
         return {"ui": {"text": [message]}, "result": (str(manifest), score, words)}
 
