@@ -2,6 +2,13 @@
 
 All notable changes to ReaComfy are documented here.
 
+## [0.6.5] - 2026-12-07
+
+### Added
+
+- `REAPER Song Layout (YuE2 song → REAPER)`: brings a finished YuE2 song back into REAPER laid out like the song template. From the song's audio it recalls the score and lyrics YuE2 sang it from, measures where bar 1 falls in the audio and how fast the song really goes, and writes the sections, one timed entry per sung lyric line, the syllable under every vocal note, the chords, the meter and the tempo. REAPER builds regions, a `Lyrics` track, a `Chords` track, MIDI parts and the audio from it (ReaComfy scripts 0.5.6, **Import song layout**). Score and lyrics can also be given by hand.
+- `example_workflows/reaper_yue2_song_to_reaper.json`.
+
 ## [0.6.4] - 2026-12-06
 
 ### Fixed

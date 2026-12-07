@@ -1,0 +1,110 @@
+{
+ "last_node_id": 2,
+ "last_link_id": 1,
+ "nodes": [
+  {
+   "id": 1,
+   "type": "LoadAudio",
+   "pos": [
+    60,
+    200
+   ],
+   "size": [
+    320,
+    140
+   ],
+   "flags": {},
+   "order": 0,
+   "mode": 0,
+   "inputs": [],
+   "outputs": [
+    {
+     "name": "AUDIO",
+     "type": "AUDIO",
+     "links": [
+      1
+     ]
+    }
+   ],
+   "properties": {
+    "Node name for S&R": "LoadAudio"
+   },
+   "widgets_values": [
+    "your_yue2_song.flac",
+    null,
+    ""
+   ]
+  },
+  {
+   "id": 2,
+   "type": "REAPERSongLayout",
+   "pos": [
+    440,
+    160
+   ],
+   "size": [
+    420,
+    360
+   ],
+   "flags": {},
+   "order": 1,
+   "mode": 0,
+   "inputs": [
+    {
+     "name": "audio",
+     "type": "AUDIO",
+     "link": 1
+    }
+   ],
+   "outputs": [
+    {
+     "name": "manifest_path",
+     "type": "STRING",
+     "links": []
+    },
+    {
+     "name": "score_abc",
+     "type": "STRING",
+     "links": []
+    },
+    {
+     "name": "lyrics",
+     "type": "STRING",
+     "links": []
+    }
+   ],
+   "properties": {
+    "Node name for S&R": "REAPERSongLayout"
+   },
+   "widgets_values": [
+    "",
+    "",
+    "mix (fast)",
+    "YuE2 song",
+    true
+   ]
+  }
+ ],
+ "links": [
+  [
+   1,
+   1,
+   0,
+   2,
+   0,
+   "AUDIO"
+  ]
+ ],
+ "groups": [],
+ "config": {},
+ "extra": {
+  "ds": {
+   "scale": 0.9,
+   "offset": [
+    40,
+    40
+   ]
+  }
+ },
+ "version": 0.4
+}
