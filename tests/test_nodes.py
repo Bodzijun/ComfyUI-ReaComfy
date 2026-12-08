@@ -858,3 +858,26 @@ def test_split_style_keeps_chord_progressions_apart(nodes):
     assert split["instruments"] == []
     assert split["chords"] == "em cmaj7 em cmaj7, cmaj7 em am7"
     assert split["general"] == "english, female voice, downtempo, E, dark"
+
+
+def test_monophonic_skyline_never_overlaps(nodes):
+    """A sustained piano part: YuE2's skyline let a lower note start before a trimmed tail (issue #8)."""
+    import random
+
+    rng = random.Random(8)
+    for _ in range(500):
+        notes, at = [], 0
+        for _ in range(40):
+            at += rng.randint(0, 6)
+            notes.append((at, at + rng.randint(1, 12), rng.randint(40, 84)))
+        kept, _struck = nodes.monophonic_skyline(notes)
+        assert all(end > start for start, end, _pitch in kept)
+        assert all(kept[i][1] <= kept[i + 1][0] for i in range(len(kept) - 1))
+    # Chords keep their top note, a higher note cuts the one sounding.
+    kept, struck = nodes.monophonic_skyline(
+        [(0, 4, 60), (0, 4, 64), (0, 4, 67), (2, 6, 72)]
+    )
+    assert kept == [[0, 2, 67], [2, 6, 72]] and struck == 2
+    # The case YuE2's own version got wrong: a lower note held under a tail.
+    kept, _ = nodes.monophonic_skyline([(0, 10, 70), (2, 20, 60), (4, 12, 65)])
+    assert kept == [[0, 10, 70], [10, 20, 60]]

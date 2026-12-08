@@ -78,6 +78,47 @@ YUE2_PACK_HINT = (
 )
 
 
+def monophonic_skyline(notes: list) -> tuple:
+    """YuE2's skyline (top note of a chord, a note cut where the next begins) that never overlaps.
+
+    Same rules as ``yue2_comfy.midi.score.skyline``: of notes struck together
+    the top one is kept, a higher note cuts the one sounding, a lower one is
+    kept only for the part after the sounding note ends when that part is the
+    longer. YuE2's own version can leave a note starting before the tail it
+    trimmed earlier, so a sustained piano part stops with 'Vocal notes overlap
+    at subbeats ... once quantized' (issue #8).
+    """
+    kept = []
+    struck = 0
+    for start, end, pitch in sorted(
+        notes, key=lambda note: (note[0], -note[2], note[1])
+    ):
+        if end <= start:
+            continue
+        if not kept or start >= kept[-1][1]:
+            kept.append([start, end, pitch])
+            continue
+        last = kept[-1]
+        if start == last[0]:
+            struck += 1
+        elif start > last[0] and pitch > last[2]:
+            last[1] = start
+            kept.append([start, end, pitch])
+        elif end > last[1] and end - last[1] > last[1] - start:
+            kept.append([last[1], end, pitch])
+    return kept, struck
+
+
+def patch_yue2_skyline() -> None:
+    """Use :func:`monophonic_skyline` in YuE2's MIDI reader (idempotent)."""
+    try:
+        from yue2_comfy.midi import score as yue2_score
+    except ImportError:
+        return
+    if getattr(yue2_score, "skyline", None) is not monophonic_skyline:
+        yue2_score.skyline = monophonic_skyline
+
+
 def ensure_yue2_path() -> bool:
     """Make the YuE2-ComfyUI package importable, whatever its folder is called.
 
@@ -2440,6 +2481,8 @@ class ReaperMidiToScore:
 
             ensure_yue2_path()
             from yue2_comfy.load_midi import YuE2LoadMidi
+
+            patch_yue2_skyline()
         except ImportError as error:
             raise RuntimeError("REAPER MIDI to Score " + YUE2_PACK_HINT) from error
         if str(instrument_tracks or "").strip():

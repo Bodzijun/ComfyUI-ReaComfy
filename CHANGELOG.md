@@ -2,6 +2,12 @@
 
 All notable changes to ReaComfy are documented here.
 
+## [0.6.7] - 2026-12-08
+
+### Fixed
+
+- `REAPER MIDI → YuE2 Score` reads polyphonic parts (a piano with chords and held notes) again. YuE2 keeps one note at a time per line (the top note of a chord, a note cut where the next starts), but its reduction could leave a lower held note starting under an earlier one, and the score stopped with "Vocal notes overlap at subbeats ... once quantized" (issue #8). The node now uses a reduction with the same rules that never overlaps; on parts YuE2 already read it gives the same line.
+
 ## [0.6.6] - 2026-12-07
 
 ### Added
