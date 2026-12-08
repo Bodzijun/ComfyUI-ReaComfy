@@ -38,7 +38,7 @@ The nodes read and write a small file protocol in an exchange folder:
 Nothing has to be installed by hand. Nodes that need extra Python modules
 (ClearVoice, LavaSR, RE-USE) install them into ComfyUI's own Python the first
 time you run them, in any ComfyUI install (portable, desktop or venv); ZONOS3
-builds its own private environment. Model weights download on first use. The
+and Mova TTS build their own private environments. Model weights download on first use. The
 first run of such a node therefore takes a few minutes; watch the ComfyUI
 console for `[ReaComfy] Installing ...` lines. Your ComfyUI's torch and numpy
 are never upgraded or downgraded.
@@ -157,6 +157,40 @@ Advanced alternatives: `server` talks to a ZONOS3 server you run yourself
 (default `http://127.0.0.1:1919`); `reference (venv)` runs `zonos3.reference`
 from your own checkout (`zonos3_home` / `zonos3_python` or `ZONOS3_HOME` /
 `ZONOS3_PYTHON`).
+
+### Mova TTS (Ukrainian)
+
+`REAPER Mova TTS (Ukrainian, Voice Clone)` speaks Ukrainian text with
+[mova-tts](https://github.com/MykhailoMS/mova-tts) (Mykhailo Mulesa; code and
+weights Apache-2.0), a NeuTTS-Air fine-tune on ~1460 hours of Ukrainian speech.
+Pick one of four ready voices (`tetiana`, `lada` female; `mykyta`, `oleksa`
+male), or set `voice` to `reference`, connect a `reference_audio` (5–12 s of one
+speaker, no music or echo, for example the selected REAPER item) and type
+`reference_text`, exactly the words spoken in it, to clone that voice. Numbers, dates, units and Latin words
+are turned into Ukrainian words and stress is placed automatically; mark a
+stress yourself as `за+мок` or `за́мок`. Each line is generated separately
+(`split`) and joined with `gap_ms` of silence; `seed` 0 gives a new take every
+run. Output is 24 kHz mono and carries an inaudible
+[Perth](https://github.com/resemble-ai/Perth) watermark unless `watermark` is
+off. Clone only voices you have permission to use.
+
+**One-time access to the codec.** The audio codec,
+[neuphonic/neucodec](https://huggingface.co/neuphonic/neucodec) (Apache-2.0),
+is a gated Hugging Face repo: sign in at huggingface.co, open that page and
+press *Agree and access repository* (approved at once), then create a *Read*
+token at <https://huggingface.co/settings/tokens> and paste it into `hf_token`.
+The node remembers it (in `ComfyUI/models/mova_tts/hf/token`), so the field can
+be left empty afterwards. A token in `HF_TOKEN` or saved by `hf auth login`
+works too.
+
+Nothing else to install: the first run builds a private environment in
+`ComfyUI/models/mova_tts/` (Python 3.12, PyTorch, a prebuilt llama.cpp, CUDA
+on NVIDIA and CPU elsewhere; progress in `setup.log`) and downloads about 4 GB
+(the 0.8 GB model, NeuCodec and its w2v-bert encoder, the stress model, and the
+number model the first time a text has digits). The model then stays loaded
+in a background worker. It is faster than real time even on a CPU. If the CUDA
+build of llama.cpp does not load, ReaComfy switches to the CPU build by itself.
+On macOS it needs Apple silicon.
 
 ### ZONOS3 Speech Edit (fix a slip of the tongue)
 

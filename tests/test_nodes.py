@@ -881,3 +881,182 @@ def test_monophonic_skyline_never_overlaps(nodes):
     # The case YuE2's own version got wrong: a lower note held under a tail.
     kept, _ = nodes.monophonic_skyline([(0, 10, 70), (2, 20, 60), (4, 12, 65)])
     assert kept == [[0, 10, 70], [10, 20, 60]]
+
+
+MOVA_FAKES = {
+    "huggingface_hub/__init__.py": '''
+import os
+import tempfile
+
+
+def hf_hub_download(repo, filename, revision=None, token=None):
+    import torch
+
+    if repo == "neuphonic/neucodec" and not token:
+        raise RuntimeError("401 Client Error: gated repo")
+    path = os.path.join(tempfile.gettempdir(), "fake_hf_" + repo.replace("/", "_"))
+    torch.save({"w": torch.zeros(1)}, path)
+    with open(os.environ["MOVA_TEST_LOG"], "a") as log:
+        log.write(repo + "\\n")
+    return path
+''',
+    "neucodec/__init__.py": '''
+import torch
+
+
+class NeuCodec(torch.nn.Module):
+    def __init__(self, rate, hop):
+        super().__init__()
+        self.w = torch.nn.Parameter(torch.zeros(1))
+
+    def load_state_dict(self, state, strict=True):
+        return None
+
+    def decode_code(self, codes):
+        return torch.ones(1, 1, codes.shape[-1] * 480) * 0.1
+''',
+    "mova_tts/__init__.py": "",
+    "mova_tts/tts.py": '''
+import os
+
+import numpy as np
+
+SR = 24000
+DEFAULT_PRESET = "tetiana"
+
+
+class Voice:
+    def __init__(self, name):
+        self.name = name
+
+
+def preset(name):
+    return Voice(name)
+
+
+class MovaTTS:
+    def __init__(self, model, quant, device, watermark):
+        self.device, self.seed, self.watermarker = device, None, "perth"
+        self._encoder = None
+        self._decode = self._load_decoder()
+
+    def _seed(self):
+        return self.seed if self.seed is not None else 99
+
+    def voice(self, path, text):
+        assert os.path.isfile(path) and text
+        return Voice("ref")
+
+    def synthesize(self, text, voice, pause=0.15):
+        codes = np.arange(len(text), dtype=np.int64)
+        return self._decode(codes)
+''',
+}
+
+
+def _run_mova_worker(nodes, tmp_path, jobs, token=""):
+    import os
+    import subprocess
+
+    import torch
+
+    fakes = tmp_path / "fakes"
+    for name, text in MOVA_FAKES.items():
+        (fakes / name).parent.mkdir(parents=True, exist_ok=True)
+        (fakes / name).write_text(text, encoding="utf-8")
+    script = tmp_path / "worker.py"
+    script.write_text(nodes.MOVA_WORKER, encoding="utf-8")
+    log = tmp_path / "downloads.log"
+    env = dict(os.environ, MOVA_TEST_LOG=str(log), HF_TOKEN=token)
+    env["MOVA_ACCESS_HELP"] = nodes.MOVA_ACCESS_HELP
+    env["PYTHONPATH"] = os.pathsep.join(
+        [str(fakes), str(Path(torch.__file__).parents[1])]
+    )
+    lines = "".join(json.dumps(job) + "\n" for job in jobs)
+    done = subprocess.run(
+        [sys.executable, str(script), "cpu", "Q8_0"],
+        input=lines,
+        capture_output=True,
+        text=True,
+        env=env,
+        timeout=120,
+    )
+    replies = [
+        json.loads(line[len("@@REACOMFY ") :])
+        for line in done.stdout.splitlines()
+        if line.startswith("@@REACOMFY ")
+    ]
+    downloads = log.read_text().split() if log.is_file() else []
+    return replies, downloads, done.stderr
+
+
+def test_mova_worker_preset_and_reference(nodes, tmp_path):
+    import soundfile as sf
+
+    ref = tmp_path / "ref.wav"
+    sf.write(str(ref), [0.0] * 16000, 16000)
+    out1, out2 = tmp_path / "a.wav", tmp_path / "b.wav"
+    replies, downloads, _ = _run_mova_worker(
+        nodes,
+        tmp_path,
+        [
+            {"text": "Привіт", "preset": "mykyta", "seed": 7, "out": str(out1)},
+            {
+                "text": "Ще раз",
+                "ref_wav": str(ref),
+                "ref_wav_hash": "x",
+                "ref_text": "Тест",
+                "out": str(out2),
+                "watermark": False,
+            },
+        ],
+        token="hf_test",
+    )
+    assert replies[0]["ready"], replies
+    assert replies[1] == {"ok": True, "seed": 7, "sample_rate": 24000}
+    assert replies[2]["ok"] and replies[2]["seed"] == 99
+    assert sf.info(str(out1)).samplerate == 24000
+    assert sf.info(str(out2)).frames == len("Ще раз") * 480
+    assert "neuphonic/neucodec" in downloads
+
+
+def test_mova_worker_explains_gated_codec(nodes, tmp_path):
+    replies, _, _ = _run_mova_worker(nodes, tmp_path, [])
+    assert not replies[0]["ready"]
+    assert "Agree and access repository" in replies[0]["error"]
+
+
+def test_mova_token_sources(nodes, tmp_path, monkeypatch):
+    base = tmp_path / "mova"
+    monkeypatch.setattr(nodes._MovaRuntime, "base", staticmethod(lambda: base))
+    monkeypatch.delenv("HF_TOKEN", raising=False)
+    monkeypatch.setenv("HF_HOME", str(tmp_path))
+    assert nodes._MovaRuntime.token("") == ""
+    (tmp_path / "token").write_text("hf_saved\n", encoding="utf-8")
+    assert nodes._MovaRuntime.token("") == "hf_saved"
+    monkeypatch.setenv("HF_TOKEN", "hf_env")
+    assert nodes._MovaRuntime.token("") == "hf_env"
+    assert nodes._MovaRuntime.token(" hf_field ") == "hf_field"
+    monkeypatch.delenv("HF_TOKEN")
+    assert nodes._MovaRuntime.token("") == "hf_field"  # remembered
+
+
+def test_mova_node_needs_reference_text(nodes, tmp_path, monkeypatch):
+    base = tmp_path / "mova"
+    monkeypatch.setattr(nodes._MovaRuntime, "base", staticmethod(lambda: base))
+    monkeypatch.setenv("HF_TOKEN", "hf_test")
+    node = nodes.ReaperMovaTTS()
+    audio = {"waveform": torch.zeros(1, 1, 16000), "sample_rate": 16000}
+    with pytest.raises(ValueError, match="reference_text"):
+        node.speak("Текст", voice="reference", reference_audio=audio)
+    with pytest.raises(ValueError, match="no reference_audio"):
+        node.speak("Текст", voice="reference")
+
+
+def test_mova_node_asks_for_token(nodes, tmp_path, monkeypatch):
+    base = tmp_path / "mova"
+    monkeypatch.setattr(nodes._MovaRuntime, "base", staticmethod(lambda: base))
+    monkeypatch.delenv("HF_TOKEN", raising=False)
+    monkeypatch.setenv("HF_HOME", str(tmp_path))
+    with pytest.raises(ValueError, match="neuphonic/neucodec"):
+        nodes.ReaperMovaTTS().speak("Текст")
