@@ -78,6 +78,47 @@ YUE2_PACK_HINT = (
 )
 
 
+def monophonic_skyline(notes: list) -> tuple:
+    """YuE2's skyline (top note of a chord, a note cut where the next begins) that never overlaps.
+
+    Same rules as ``yue2_comfy.midi.score.skyline``: of notes struck together
+    the top one is kept, a higher note cuts the one sounding, a lower one is
+    kept only for the part after the sounding note ends when that part is the
+    longer. YuE2's own version can leave a note starting before the tail it
+    trimmed earlier, so a sustained piano part stops with 'Vocal notes overlap
+    at subbeats ... once quantized' (issue #8).
+    """
+    kept = []
+    struck = 0
+    for start, end, pitch in sorted(
+        notes, key=lambda note: (note[0], -note[2], note[1])
+    ):
+        if end <= start:
+            continue
+        if not kept or start >= kept[-1][1]:
+            kept.append([start, end, pitch])
+            continue
+        last = kept[-1]
+        if start == last[0]:
+            struck += 1
+        elif start > last[0] and pitch > last[2]:
+            last[1] = start
+            kept.append([start, end, pitch])
+        elif end > last[1] and end - last[1] > last[1] - start:
+            kept.append([last[1], end, pitch])
+    return kept, struck
+
+
+def patch_yue2_skyline() -> None:
+    """Use :func:`monophonic_skyline` in YuE2's MIDI reader (idempotent)."""
+    try:
+        from yue2_comfy.midi import score as yue2_score
+    except ImportError:
+        return
+    if getattr(yue2_score, "skyline", None) is not monophonic_skyline:
+        yue2_score.skyline = monophonic_skyline
+
+
 def ensure_yue2_path() -> bool:
     """Make the YuE2-ComfyUI package importable, whatever its folder is called.
 
@@ -2440,6 +2481,8 @@ class ReaperMidiToScore:
 
             ensure_yue2_path()
             from yue2_comfy.load_midi import YuE2LoadMidi
+
+            patch_yue2_skyline()
         except ImportError as error:
             raise RuntimeError("REAPER MIDI to Score " + YUE2_PACK_HINT) from error
         if str(instrument_tracks or "").strip():
@@ -5977,6 +6020,586 @@ class ReaperNemotronReUSE:
         )
 
 
+# --------------------------------------------------------------------------
+# Mova TTS (Ukrainian): MykhailoMS/mova-tts, a NeuTTS-Air fine-tune (code and
+# weights Apache-2.0) that runs on llama.cpp with the NeuCodec audio codec.
+# Its llama-cpp-python, torchtune and torchao pins would fight ComfyUI's own
+# packages, so ReaComfy gives it a private environment (like ZONOS3) and one
+# worker process that keeps the model loaded.
+# --------------------------------------------------------------------------
+
+MOVA_SETUP_VERSION = "1"
+MOVA_TORCH = ("torch==2.9.1", "torchaudio==2.9.1")
+MOVA_LLAMA = "llama-cpp-python==0.3.37"
+MOVA_LLAMA_INDEX = "https://abetlen.github.io/llama-cpp-python/whl/"
+MOVA_DEPS = ["mova-tts==0.2.3", "torchao==0.14.1", "torchtune==0.6.1"]
+MOVA_PRESETS = ("tetiana", "mykyta", "oleksa", "lada")
+# NeuCodec's repo is gated on Hugging Face: accept its terms once, then the
+# node needs a read token (hf_token, HF_TOKEN or a saved `hf auth login`).
+MOVA_CODEC_REPO = "neuphonic/neucodec"
+MOVA_ACCESS_HELP = (
+    "Mova TTS uses Neuphonic's NeuCodec audio codec, a gated Hugging Face repo. "
+    "Once: 1) sign in at huggingface.co, open https://huggingface.co/neuphonic/neucodec "
+    "and press 'Agree and access repository' (approved at once); 2) create a Read "
+    "token at https://huggingface.co/settings/tokens; 3) paste it into hf_token of "
+    "REAPER Mova TTS."
+)
+
+MOVA_WORKER = r'''
+"""ReaComfy's Mova TTS worker: loads the model once, then serves requests.
+
+argv: device quant.  Protocol: one JSON object per stdin line,
+answers are stdout lines starting with "@@REACOMFY " followed by JSON.
+"""
+import json
+import os
+import sys
+import traceback
+
+CODEC_REPO = "neuphonic/neucodec"
+
+
+def say(payload):
+    sys.stdout.write("@@REACOMFY " + json.dumps(payload) + "\n")
+    sys.stdout.flush()
+
+
+def log(text):
+    sys.stderr.write(text + "\n")
+    sys.stderr.flush()
+
+
+def codec_checkpoint():
+    """Path of NeuCodec's pytorch_model.bin from its official (gated) repo."""
+    from huggingface_hub import hf_hub_download
+
+    token = os.environ.get("HF_TOKEN") or None
+    try:
+        return hf_hub_download(CODEC_REPO, "pytorch_model.bin", token=token)
+    except Exception as error:  # noqa: BLE001
+        text = f"{type(error).__name__}: {error}"
+        if "401" in text or "403" in text or "Gated" in text:
+            raise RuntimeError(os.environ.get("MOVA_ACCESS_HELP", "") + "\n" + text)
+        raise
+
+
+def load_codec(device):
+    import torch
+    from neucodec import NeuCodec
+
+    path = codec_checkpoint()
+    model = NeuCodec(24_000, 480)
+    state = torch.load(path, map_location="cpu", weights_only=True)
+    skip = ("fc_post_s", "SemanticDecoder")
+    state = {k: v for k, v in state.items() if not any(s in k for s in skip)}
+    model.load_state_dict(state, strict=False)
+    model = model.eval()
+    if device == "cuda":
+        model = model.to("cuda")
+    return model
+
+
+def main():
+    device, quant = sys.argv[1], sys.argv[2]
+    try:
+        import numpy as np
+        import soundfile as sf
+        import torch  # noqa: F401  (before llama_cpp: see mova_tts.tts)
+        from huggingface_hub import hf_hub_download
+
+        import mova_tts.tts as mt
+
+        gguf = hf_hub_download("Mikhailo/mova-tts", f"gguf/mova-tts-{quant}.gguf")
+
+        class ReaComfyMova(mt.MovaTTS):
+            # One NeuCodec (torch) for encoding and decoding, so only one gated
+            # repo needs accepting; the ONNX decoder repo is not used.
+            def _torch_codec(self):
+                if self._encoder is None:
+                    codec_device = "cuda" if self.device == "cuda" else "cpu"
+                    self._encoder = load_codec(codec_device)
+                return self._encoder
+
+            def _load_decoder(self):
+                codec = self._torch_codec()
+                target = next(codec.parameters()).device
+
+                @torch.no_grad()
+                def decode(codes):
+                    x = torch.from_numpy(codes)[None, None].to(target)
+                    return codec.decode_code(x)[0, 0].float().cpu().numpy()
+
+                return decode
+
+        tts = ReaComfyMova(model=gguf, quant=quant, device=device, watermark=True)
+        watermarker = tts.watermarker
+        voices = {}
+        say({"ready": True, "device": tts.device})
+    except Exception:
+        say({"ready": False, "error": traceback.format_exc()[-3000:]})
+        return
+
+    for line in sys.stdin:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            job = json.loads(line)
+            if job.get("ref_wav"):
+                key = (job["ref_wav_hash"], job.get("ref_text", ""))
+                if key not in voices:
+                    voices[key] = tts.voice(job["ref_wav"], job.get("ref_text", ""))
+                voice = voices[key]
+            else:
+                voice = mt.preset(job.get("preset") or mt.DEFAULT_PRESET)
+            seed = int(job.get("seed") or 0)
+            tts.seed = seed if seed > 0 else None
+            used = tts._seed()
+            tts.seed = used
+            tts.watermarker = watermarker if job.get("watermark", True) else None
+            wav = tts.synthesize(job["text"], voice, pause=float(job.get("pause", 0.15)))
+            sf.write(job["out"], np.asarray(wav, dtype=np.float32), mt.SR)
+            say({"ok": True, "seed": used, "sample_rate": mt.SR})
+        except Exception:
+            say({"ok": False, "error": traceback.format_exc()[-3000:]})
+
+
+if __name__ == "__main__":
+    main()
+'''
+
+
+class _MovaRuntime:
+    """Builds the private Mova TTS environment and owns the worker process."""
+
+    process = None
+    process_key = None
+
+    @staticmethod
+    def base():
+        return _models_subdir("mova_tts")
+
+    @classmethod
+    def python(cls):
+        venv = cls.base() / "venv"
+        if os.name == "nt":
+            return venv / "Scripts" / "python.exe"
+        return venv / "bin" / "python"
+
+    @classmethod
+    def _run(cls, command, log, timeout=3600):
+        import subprocess
+
+        log.write("\n$ " + " ".join(str(c) for c in command) + "\n")
+        log.flush()
+        completed = subprocess.run(
+            [str(c) for c in command],
+            stdout=log,
+            stderr=subprocess.STDOUT,
+            timeout=timeout,
+            cwd=str(cls.base()),
+        )
+        if completed.returncode != 0:
+            log.flush()
+            tail = Path(log.name).read_text(encoding="utf-8", errors="replace")[-2000:]
+            raise RuntimeError(f"Mova TTS setup step failed:\n{tail}")
+
+    @staticmethod
+    def flavour():
+        """'cuda' or 'cpu': which torch and llama.cpp builds this machine gets."""
+        if sys.platform != "darwin" and torch.cuda.is_available():
+            return "cuda"
+        return "cpu"
+
+    @classmethod
+    def _pip(cls):
+        return [
+            sys.executable,
+            "-m",
+            "uv",
+            "pip",
+            "install",
+            "--python",
+            str(cls.python()),
+        ]
+
+    @classmethod
+    def install_llama(cls, flavour, log):
+        # Prebuilt wheels: PyPI only has the source, which needs a C++ compiler.
+        index = MOVA_LLAMA_INDEX + ("cu124" if flavour == "cuda" else "cpu")
+        cls._run(
+            cls._pip()
+            + [
+                "--reinstall-package",
+                "llama-cpp-python",
+                "--only-binary",
+                "llama-cpp-python",
+                "--extra-index-url",
+                index,
+                MOVA_LLAMA,
+            ],
+            log,
+        )
+        (cls.base() / ".llama_flavour").write_text(flavour, encoding="utf-8")
+
+    @classmethod
+    def ensure_installed(cls):
+        base = cls.base()
+        marker = base / f".setup_v{MOVA_SETUP_VERSION}"
+        if marker.is_file() and cls.python().is_file():
+            return
+        print(
+            "[ReaComfy] First Mova TTS run: preparing its own Python 3.12 environment "
+            "(about 4 GB, can take 5-20 minutes). Progress: " + str(base / "setup.log")
+        )
+        _ensure_modules({"uv": "uv"}, "the Mova TTS environment")
+        flavour = cls.flavour()
+        with open(base / "setup.log", "a", encoding="utf-8") as log:
+            if not cls.python().is_file():
+                uv = [sys.executable, "-m", "uv"]
+                cls._run(uv + ["venv", "--python", "3.12", str(base / "venv")], log)
+            torch_cmd = cls._pip() + list(MOVA_TORCH)
+            if sys.platform != "darwin":
+                torch_cmd += [
+                    "--index-url",
+                    "https://download.pytorch.org/whl/"
+                    + ("cu128" if flavour == "cuda" else "cpu"),
+                ]
+            cls._run(torch_cmd, log)
+            cls.install_llama(flavour, log)
+            cls._run(cls._pip() + list(MOVA_TORCH) + MOVA_DEPS, log)
+        marker.write_text("ok", encoding="utf-8")
+
+    @classmethod
+    def token(cls, hf_token=""):
+        """hf_token (remembered for next time), else HF_TOKEN, else a saved token."""
+        token = str(hf_token or "").strip()
+        remembered = cls.base() / "hf" / "token"
+        if token:
+            if (
+                not remembered.is_file()
+                or remembered.read_text(encoding="utf-8").strip() != token
+            ):
+                remembered.parent.mkdir(parents=True, exist_ok=True)
+                remembered.write_text(token, encoding="utf-8")
+            return token
+        token = os.environ.get("HF_TOKEN", "").strip()
+        if token:
+            return token
+        home = os.environ.get("HF_HOME") or str(Path.home() / ".cache" / "huggingface")
+        for saved in (remembered, Path(home) / "token"):
+            if saved.is_file() and saved.read_text(encoding="utf-8").strip():
+                return saved.read_text(encoding="utf-8").strip()
+        return ""
+
+    @classmethod
+    def worker(cls, device, quant, hf_token, timeout):
+        import subprocess
+
+        cls.ensure_installed()
+        script = cls.base() / "reacomfy_mova_worker.py"
+        if not script.is_file() or script.read_text(encoding="utf-8") != MOVA_WORKER:
+            script.write_text(MOVA_WORKER, encoding="utf-8")
+        flavour_file = cls.base() / ".llama_flavour"
+        flavour = (
+            flavour_file.read_text(encoding="utf-8").strip()
+            if flavour_file.is_file()
+            else "cpu"
+        )
+        if device == "auto":
+            if sys.platform == "darwin":
+                device = "metal"
+            else:
+                device = "cuda" if flavour == "cuda" else "cpu"
+        elif device == "cuda" and flavour != "cuda":
+            device = "cpu"
+        token = cls.token(hf_token)
+        key = (device, quant, token)
+        process = cls.process
+        if process is not None and process.poll() is None and cls.process_key == key:
+            return process
+        cls.stop()
+        env = dict(os.environ)
+        env["HF_HOME"] = str(cls.base() / "hf")
+        env["HF_HUB_DISABLE_SYMLINKS_WARNING"] = "1"
+        env["PYTHONIOENCODING"] = "utf-8"
+        env["MOVA_ACCESS_HELP"] = MOVA_ACCESS_HELP
+        if token:
+            env["HF_TOKEN"] = token
+        else:
+            env.pop("HF_TOKEN", None)
+        log = open(cls.base() / "worker.log", "a", encoding="utf-8")
+        print(
+            "[ReaComfy] Starting Mova TTS (first start downloads ~4 GB: model, "
+            "NeuCodec, w2v-bert, stress and number models)"
+        )
+        process = subprocess.Popen(
+            [str(cls.python()), str(script), device, quant],
+            cwd=str(cls.base()),
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=log,
+            text=True,
+            encoding="utf-8",
+            bufsize=1,
+            env=env,
+        )
+        cls.process, cls.process_key = process, key
+        reply = cls._read(process, max(int(timeout), 3600))
+        if not reply.get("ready"):
+            cls.stop()
+            error = reply.get("error", "")
+            if flavour == "cuda" and "llama" in error.lower():
+                # The CUDA build of llama.cpp did not load here: use the CPU build.
+                print("[ReaComfy] Mova TTS: CUDA llama.cpp failed, switching to CPU")
+                with open(cls.base() / "setup.log", "a", encoding="utf-8") as setup:
+                    cls.install_llama("cpu", setup)
+                return cls.worker("cpu", quant, hf_token, timeout)
+            raise RuntimeError("Mova TTS failed to start:\n" + error)
+        print(f"[ReaComfy] Mova TTS ready on {reply.get('device')}")
+        return process
+
+    @classmethod
+    def _read(cls, process, timeout):
+        import threading
+
+        result = {}
+
+        def reader():
+            for line in process.stdout:
+                if line.startswith("@@REACOMFY "):
+                    result.update(json.loads(line[len("@@REACOMFY ") :]))
+                    return
+
+        thread = threading.Thread(target=reader, daemon=True)
+        thread.start()
+        thread.join(timeout)
+        if thread.is_alive():
+            cls.stop()
+            raise RuntimeError(f"Mova TTS did not answer within {timeout} s")
+        if not result:
+            log = cls.base() / "worker.log"
+            tail = (
+                log.read_text(encoding="utf-8", errors="replace")[-2000:]
+                if log.is_file()
+                else ""
+            )
+            cls.stop()
+            raise RuntimeError("Mova TTS worker exited:\n" + tail)
+        return result
+
+    @classmethod
+    def generate(cls, job, device, quant, hf_token, timeout):
+        import tempfile
+
+        process = cls.worker(device, quant, hf_token, timeout)
+        out = Path(tempfile.mkdtemp(prefix="reacomfy_mova_")) / "out.wav"
+        try:
+            process.stdin.write(json.dumps(dict(job, out=str(out))) + "\n")
+            process.stdin.flush()
+            reply = cls._read(process, timeout)
+            if not reply.get("ok"):
+                raise RuntimeError("Mova TTS error:\n" + reply.get("error", ""))
+            samples, rate = sf.read(str(out), dtype="float32", always_2d=True)
+            return torch.from_numpy(samples.mean(axis=1)), int(rate), reply.get("seed")
+        finally:
+            shutil.rmtree(out.parent, ignore_errors=True)
+
+    @classmethod
+    def stop(cls):
+        process, cls.process = cls.process, None
+        if process is not None and process.poll() is None:
+            try:
+                process.stdin.close()
+                process.wait(timeout=10)
+            except Exception:
+                process.kill()
+
+
+class ReaperMovaTTS:
+    DESCRIPTION = (
+        "Mova TTS: Ukrainian text-to-speech (MykhailoMS/mova-tts, a NeuTTS-Air "
+        "fine-tune on ~1460 h of Ukrainian speech; code and weights Apache-2.0). Four "
+        "ready voices, or clone a voice from 5-12 s of clean speech (e.g. the selected "
+        "REAPER item) plus the exact words spoken in it. Numbers, dates, Latin words "
+        "and stress are handled automatically; mark stress yourself with за+мок. "
+        "Installs itself on first use. Output: 24 kHz mono."
+    )
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {
+            "required": {
+                "text": (
+                    "STRING",
+                    {
+                        "multiline": True,
+                        "default": "Доброго дня! Сьогодні я розповім вам про нашу нову систему.",
+                    },
+                ),
+                "voice": (
+                    list(MOVA_PRESETS) + ["reference"],
+                    {
+                        "default": "tetiana",
+                        "tooltip": "tetiana/lada female, mykyta/oleksa male. reference: clone the voice of reference_audio (with reference_text).",
+                    },
+                ),
+                "seed": (
+                    "INT",
+                    {
+                        "default": 0,
+                        "min": 0,
+                        "max": 4294967295,
+                        "tooltip": "0 = a new take every run. Keep a seed to get the same take again.",
+                    },
+                ),
+            },
+            "optional": {
+                "reference_audio": (
+                    "AUDIO",
+                    {
+                        "tooltip": "The voice to clone when voice = reference: 5-12 s of one speaker, no music or echo. Ignored with a preset voice."
+                    },
+                ),
+                "reference_text": (
+                    "STRING",
+                    {
+                        "multiline": True,
+                        "default": "",
+                        "tooltip": "Exactly what is said in reference_audio, word for word (numbers as spoken). A wrong transcript gives slurred or skipped words.",
+                    },
+                ),
+                "split": (
+                    ["lines", "paragraphs", "whole text"],
+                    {
+                        "default": "lines",
+                        "tooltip": "Generate each line/paragraph separately and join them (long text is also split into sentences).",
+                    },
+                ),
+                "gap_ms": ("INT", {"default": 350, "min": 0, "max": 5000, "step": 50}),
+                "sentence_pause_ms": (
+                    "INT",
+                    {"default": 150, "min": 0, "max": 2000, "step": 10},
+                ),
+                "quality": (
+                    ["Q8_0", "Q4_K_M"],
+                    {
+                        "default": "Q8_0",
+                        "tooltip": "Q8_0: 0.8 GB, best. Q4_K_M: 0.6 GB, nearly the same.",
+                    },
+                ),
+                "watermark": (
+                    "BOOLEAN",
+                    {
+                        "default": True,
+                        "tooltip": "Inaudible Perth watermark, so generated speech can be detected.",
+                    },
+                ),
+                "hf_token": (
+                    "STRING",
+                    {
+                        "default": "",
+                        "tooltip": "Hugging Face Read token (huggingface.co/settings/tokens), after pressing 'Agree' once on huggingface.co/neuphonic/neucodec: NeuCodec, the audio codec, is gated. Needed once: it is remembered in models/mova_tts. Not needed when HF_TOKEN is set or you logged in with hf auth login.",
+                    },
+                ),
+                "device": (["auto", "cuda", "cpu"], {"default": "auto"}),
+                "timeout_s": ("INT", {"default": 900, "min": 30, "max": 7200}),
+            },
+        }
+
+    RETURN_TYPES = ("AUDIO", "STRING")
+    RETURN_NAMES = ("audio", "info")
+    FUNCTION = "speak"
+    CATEGORY = "REAPER AI/Voice"
+
+    def speak(
+        self,
+        text,
+        voice="tetiana",
+        seed=0,
+        reference_audio=None,
+        reference_text="",
+        split="lines",
+        gap_ms=350,
+        sentence_pause_ms=150,
+        quality="Q8_0",
+        watermark=True,
+        hf_token="",
+        device="auto",
+        timeout_s=900,
+    ):
+        import hashlib
+        import tempfile
+
+        parts = zonos3_split_text(text, split)
+        if not parts:
+            raise ValueError("REAPER Mova TTS: text is empty")
+        if not _MovaRuntime.token(hf_token):
+            raise ValueError(
+                "REAPER Mova TTS needs a Hugging Face token.\n" + MOVA_ACCESS_HELP
+            )
+        has_reference = voice == "reference"
+        if has_reference and (
+            reference_audio is None or "waveform" not in reference_audio
+        ):
+            raise ValueError(
+                "REAPER Mova TTS: voice is 'reference' but no reference_audio is "
+                "connected. Connect REAPER Reference Input (or REAPER Input), or pick a "
+                "preset voice."
+            )
+        if has_reference and not str(reference_text or "").strip():
+            raise ValueError(
+                "REAPER Mova TTS: type reference_text, exactly what is said in "
+                "reference_audio. The model learns the voice from that pair."
+            )
+        staging = Path(tempfile.mkdtemp(prefix="reacomfy_mova_ref_"))
+        try:
+            job = {"watermark": bool(watermark)}
+            job["pause"] = max(0, int(sentence_pause_ms)) / 1000.0
+            if has_reference:
+                ref = reference_audio["waveform"].detach().float().cpu()
+                ref = ref.reshape(-1, ref.shape[-1]).mean(dim=0).numpy()
+                ref_rate = int(reference_audio["sample_rate"])
+                ref = ref[: ref_rate * 15]  # the model reads at most 12 s
+                path = staging / "reference.wav"
+                sf.write(str(path), ref, ref_rate, subtype="FLOAT")
+                job["ref_wav"] = str(path)
+                job["ref_wav_hash"] = hashlib.sha1(ref.tobytes()).hexdigest()
+                job["ref_text"] = " ".join(str(reference_text).split())
+            else:
+                job["preset"] = voice
+            check_interrupt = _interrupt_checker()
+            pieces, rate, seeds = [], 24000, []
+            for index, part in enumerate(parts):
+                check_interrupt()
+                part_seed = int(seed) + index if int(seed) > 0 else 0
+                samples, rate, used_seed = _MovaRuntime.generate(
+                    dict(job, text=part, seed=part_seed),
+                    device,
+                    quality,
+                    hf_token,
+                    int(timeout_s),
+                )
+                seeds.append(str(used_seed))
+                if pieces and int(gap_ms) > 0:
+                    pieces.append(torch.zeros(int(rate * int(gap_ms) / 1000)))
+                pieces.append(samples)
+        finally:
+            shutil.rmtree(staging, ignore_errors=True)
+        audio_out = torch.cat(pieces).reshape(1, 1, -1)
+        info = json.dumps(
+            {
+                "model": "mova-tts " + quality,
+                "voice": "reference" if has_reference else voice,
+                "segments": len(parts),
+                "seeds": seeds,
+                "watermark": bool(watermark),
+            },
+            ensure_ascii=False,
+        )
+        return ({"waveform": audio_out, "sample_rate": rate}, info)
+
+
 NODE_CLASS_MAPPINGS = {
     "REAPERInput": ReaperInput,
     "REAPERReferenceInput": ReaperReferenceInput,
@@ -6004,6 +6627,7 @@ NODE_CLASS_MAPPINGS = {
     "REAPERNemotronReUSE": ReaperNemotronReUSE,
     "REAPERZonos3TTS": ReaperZonos3TTS,
     "REAPERZonos3SpeechEdit": ReaperZonos3SpeechEdit,
+    "REAPERMovaTTS": ReaperMovaTTS,
 }
 NODE_DISPLAY_NAME_MAPPINGS = {
     "REAPERInput": "REAPER Input",
@@ -6032,4 +6656,5 @@ NODE_DISPLAY_NAME_MAPPINGS = {
     "REAPERNemotronReUSE": "REAPER Nemotron RE-USE (Universal Speech Enhancement)",
     "REAPERZonos3TTS": "REAPER ZONOS3 TTS (Voice Clone + Emotion/Accent)",
     "REAPERZonos3SpeechEdit": "REAPER ZONOS3 Speech Edit (Fix a Slip of the Tongue)",
+    "REAPERMovaTTS": "REAPER Mova TTS (Ukrainian, Voice Clone)",
 }
