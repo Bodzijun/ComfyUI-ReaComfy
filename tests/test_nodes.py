@@ -882,3 +882,50 @@ def test_monophonic_skyline_never_overlaps(nodes):
     kept, _ = nodes.monophonic_skyline([(0, 10, 70), (2, 20, 60), (4, 12, 65)])
     assert kept == [[0, 10, 70], [10, 20, 60]]
 
+
+
+NATIVE_SCORE = "\n".join([
+    "X:1",
+    "T:",
+    "M:4/4",
+    "L:1/16",
+    "Q:1/4=126",
+    'V: Vocal clef=treble name="Vocal Melody" snm="Vocal"',
+    'V: Ins clef=treble name="Ins Melody" snm="Inst."',
+    "K:Em",
+    "% verse",
+    "V: Vocal",
+    '"Em"E4G4B4e4|z16|',
+    "V: Ins",
+    "Z|Z|",
+])
+
+
+def test_native_abc_keeps_a_native_score(nodes):
+    assert nodes.native_abc(NATIVE_SCORE) == (NATIVE_SCORE, "")
+
+
+def test_native_abc_moves_the_title_out_of_the_header(nodes):
+    edited = NATIVE_SCORE.replace("T:", "T: She (Kingsmen Remix) Melody ", 1)
+    edited = edited.replace("L:1/16", "L: 1/16").replace("Q:1/4=126", "Q: 1/4 = 126")
+    edited = "\r\n".join(edited.split("\n")) + "\r\n\r\n"
+    edited = edited.replace("K:Em", "C: someone\r\nK:Em")
+    score, title = nodes.native_abc(edited)
+    assert score == NATIVE_SCORE
+    assert title == "She (Kingsmen Remix) Melody"
+
+
+def test_native_abc_adds_a_missing_title_line(nodes):
+    score, title = nodes.native_abc(NATIVE_SCORE.replace("T:\n", "", 1))
+    assert score == NATIVE_SCORE and title == ""
+
+
+def test_native_abc_leaves_other_text_alone(nodes):
+    assert nodes.native_abc("") == ("", "")
+    assert nodes.native_abc("[verse] la la") == ("[verse] la la", "")
+
+
+def test_split_style_knows_crash_and_lute(nodes):
+    parts = nodes.split_style("folk rock, female vocal, crash cymbals, lute, timpani")
+    assert parts["general"] == "folk rock, female vocal"
+    assert parts["instruments"] == ["crash cymbals", "lute", "timpani"]

@@ -2498,7 +2498,7 @@ class ReaperMidiToScore:
                 mode,
                 vocal_track,
                 instrument_track,
-                score_abc=score_abc,
+                score_abc=native_abc(score_abc)[0],
                 lyrics=lyrics_hint,
                 without_sections=without_sections,
             )
@@ -2509,6 +2509,64 @@ class ReaperMidiToScore:
             return (score_result,)
         finally:
             temp_path.unlink(missing_ok=True)
+
+
+YUE2_VOICE_LINES = {
+    "Vocal": 'V: Vocal clef=treble name="Vocal Melody" snm="Vocal"',
+    "Ins": 'V: Ins clef=treble name="Ins Melody" snm="Inst."',
+}
+
+
+def native_abc(text) -> tuple:
+    """Bring a hand-edited YuE2 score back to the exact header YuE2 reads.
+
+    YuE2 only reads its own two-voice ABC: 'X:1', a blank 'T:', then M:, L:,
+    Q:, the two V: definitions and K:, one per line. A title ('T: Song'),
+    stray spaces, CRLF line ends, blank lines or extra header fields such as
+    C: make it refuse the score. Returns (score, title); the title is kept
+    apart so it can name the result. Text that is not an X:1 score is
+    returned unchanged.
+    """
+    source = str(text or "").replace("\ufeff", "")
+    lines = [
+        line.rstrip()
+        for line in source.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    ]
+    lines = [line for line in lines if line.strip()]
+    if not lines or not re.fullmatch(r"X:\s*1", lines[0].strip()):
+        return str(text or ""), ""
+    title = ""
+    fields = {}
+    voices = {}
+    cursor = 1
+    while cursor < len(lines):
+        line = lines[cursor].strip()
+        match = re.match(r"^([A-Za-z]):\s*(.*)$", line)
+        if line.startswith("%"):
+            cursor += 1
+            continue
+        if not match:
+            break
+        name, value = match.group(1), match.group(2).strip()
+        cursor += 1
+        if name == "T":
+            title = title or value
+        elif name == "V":
+            voice = value.split()[0] if value.split() else ""
+            voices[voice] = YUE2_VOICE_LINES.get(voice, "V: " + value)
+        elif name in "MLQ":
+            fields[name] = re.sub(r"\s+", "", value)
+        elif name == "K":
+            fields["K"] = value
+            break
+    if "K" not in fields:
+        return str(text or ""), title
+    head = ["X:1", "T:"]
+    head += [f"{name}:{fields[name]}" for name in "MLQ" if name in fields]
+    head += [voices[name] for name in ("Vocal", "Ins") if name in voices]
+    head += [voice for name, voice in voices.items() if name not in ("Vocal", "Ins")]
+    head.append("K:" + fields["K"])
+    return "\n".join(head + lines[cursor:]), title
 
 
 class ReaperScoreOutput:
@@ -2543,9 +2601,12 @@ class ReaperScoreOutput:
             lyrics_path.write_text(str(lyrics), encoding="utf-8")
         midi_path = None
         midi_error = None
+        native, title = native_abc(score_abc)
+        if title and label in ("", "YuE2 score"):
+            label = title
         if export_midi and str(score_abc).strip():
             try:
-                if not str(score_abc).lstrip().startswith("X:1"):
+                if not native.startswith("X:1"):
                     raise ValueError(
                         "score_abc input is not YuE2 ABC (expected an X:1 header); connect YuE2 Generate Song's score_abc output"
                     )
@@ -2554,7 +2615,7 @@ class ReaperScoreOutput:
                 from yue2_comfy.midi.export import midi_of
 
                 midi_path = cache / f"reacomfy_score_{stamp}.mid"
-                midi_path.write_bytes(midi_of(str(score_abc)))
+                midi_path.write_bytes(midi_of(native))
             except Exception as error:
                 midi_error = str(error)
         manifest = cache / "reacomfy_score.json"
@@ -2677,6 +2738,37 @@ STYLE_INSTRUMENT_WORDS = (
     "tr-808",
     "tr-909",
     "909",
+    "crash",
+    "ride",
+    "tom",
+    "toms",
+    "timpani",
+    "cajon",
+    "djembe",
+    "taiko",
+    "gong",
+    "triangle",
+    "cowbell",
+    "lute",
+    "oud",
+    "bouzouki",
+    "balalaika",
+    "zither",
+    "dulcimer",
+    "fiddle",
+    "piccolo",
+    "recorder",
+    "whistle",
+    "pipe",
+    "pipes",
+    "kalimba",
+    "steelpan",
+    "handpan",
+    "hammond",
+    "ocarina",
+    "shakuhachi",
+    "didgeridoo",
+    "trembita",
 )
 """Words that make a style term an instrument part (one track in the Arrangement folder)."""
 
@@ -3300,6 +3392,9 @@ class ReaperSongLayout:
                     "no bars, sections or chords to lay out. Paste a score into score_abc (for example from "
                     "YuE2 Transcribe), or sing the song again with a score."
                 )
+        # A score YuE2 remembers keeps whatever header it was sung from, a
+        # title in 'T:' included, which YuE2's own reader then refuses (issue #13).
+        score = native_abc(score)[0].strip()
         if not score:
             raise ValueError(
                 "No YuE2 score for this song: "
@@ -3719,6 +3814,7 @@ class ReaperChordsToABC:
                 )
             except ValueError:
                 return ("",)
+        score_abc = native_abc(score_abc)[0]
         if not str(chords or "").strip():
             return (str(score_abc),)
 
