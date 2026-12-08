@@ -2,6 +2,12 @@
 
 All notable changes to ReaComfy are documented here.
 
+## [0.6.8] - 2026-12-08
+
+### Removed
+
+- `REAPER Mova TTS` (added in 0.6.7). After testing it the quality was not worth its setup (a gated codec, a Hugging Face token and a 4 GB private environment). Its folder `ComfyUI/models/mova_tts/` can be deleted. For Ukrainian speech use `REAPER ZONOS3 TTS`.
+
 ## [0.6.7] - 2026-12-08
 
 ### Added
