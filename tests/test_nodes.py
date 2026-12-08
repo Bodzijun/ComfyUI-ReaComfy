@@ -1027,17 +1027,23 @@ def test_mova_worker_explains_gated_codec(nodes, tmp_path):
 
 
 def test_mova_token_sources(nodes, tmp_path, monkeypatch):
+    base = tmp_path / "mova"
+    monkeypatch.setattr(nodes._MovaRuntime, "base", staticmethod(lambda: base))
     monkeypatch.delenv("HF_TOKEN", raising=False)
     monkeypatch.setenv("HF_HOME", str(tmp_path))
     assert nodes._MovaRuntime.token("") == ""
     (tmp_path / "token").write_text("hf_saved\n", encoding="utf-8")
     assert nodes._MovaRuntime.token("") == "hf_saved"
     monkeypatch.setenv("HF_TOKEN", "hf_env")
-    assert nodes._MovaRuntime.token(" hf_field ") == "hf_field"
     assert nodes._MovaRuntime.token("") == "hf_env"
+    assert nodes._MovaRuntime.token(" hf_field ") == "hf_field"
+    monkeypatch.delenv("HF_TOKEN")
+    assert nodes._MovaRuntime.token("") == "hf_field"  # remembered
 
 
-def test_mova_node_needs_reference_text(nodes, monkeypatch):
+def test_mova_node_needs_reference_text(nodes, tmp_path, monkeypatch):
+    base = tmp_path / "mova"
+    monkeypatch.setattr(nodes._MovaRuntime, "base", staticmethod(lambda: base))
     monkeypatch.setenv("HF_TOKEN", "hf_test")
     node = nodes.ReaperMovaTTS()
     audio = {"waveform": torch.zeros(1, 1, 16000), "sample_rate": 16000}
@@ -1048,6 +1054,8 @@ def test_mova_node_needs_reference_text(nodes, monkeypatch):
 
 
 def test_mova_node_asks_for_token(nodes, tmp_path, monkeypatch):
+    base = tmp_path / "mova"
+    monkeypatch.setattr(nodes._MovaRuntime, "base", staticmethod(lambda: base))
     monkeypatch.delenv("HF_TOKEN", raising=False)
     monkeypatch.setenv("HF_HOME", str(tmp_path))
     with pytest.raises(ValueError, match="neuphonic/neucodec"):

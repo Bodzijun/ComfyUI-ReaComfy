@@ -6270,16 +6270,26 @@ class _MovaRuntime:
             cls._run(cls._pip() + list(MOVA_TORCH) + MOVA_DEPS, log)
         marker.write_text("ok", encoding="utf-8")
 
-    @staticmethod
-    def token(hf_token=""):
-        """hf_token, else HF_TOKEN, else the token a `hf auth login` saved."""
-        token = str(hf_token or "").strip() or os.environ.get("HF_TOKEN", "").strip()
+    @classmethod
+    def token(cls, hf_token=""):
+        """hf_token (remembered for next time), else HF_TOKEN, else a saved token."""
+        token = str(hf_token or "").strip()
+        remembered = cls.base() / "hf" / "token"
+        if token:
+            if (
+                not remembered.is_file()
+                or remembered.read_text(encoding="utf-8").strip() != token
+            ):
+                remembered.parent.mkdir(parents=True, exist_ok=True)
+                remembered.write_text(token, encoding="utf-8")
+            return token
+        token = os.environ.get("HF_TOKEN", "").strip()
         if token:
             return token
         home = os.environ.get("HF_HOME") or str(Path.home() / ".cache" / "huggingface")
-        saved = Path(home) / "token"
-        if saved.is_file():
-            return saved.read_text(encoding="utf-8").strip()
+        for saved in (remembered, Path(home) / "token"):
+            if saved.is_file() and saved.read_text(encoding="utf-8").strip():
+                return saved.read_text(encoding="utf-8").strip()
         return ""
 
     @classmethod
@@ -6448,7 +6458,7 @@ class ReaperMovaTTS:
                 "reference_audio": (
                     "AUDIO",
                     {
-                        "tooltip": "5-12 s of one speaker, no music or echo. Connected, it is used even when voice is a preset."
+                        "tooltip": "The voice to clone when voice = reference: 5-12 s of one speaker, no music or echo. Ignored with a preset voice."
                     },
                 ),
                 "reference_text": (
@@ -6489,7 +6499,7 @@ class ReaperMovaTTS:
                     "STRING",
                     {
                         "default": "",
-                        "tooltip": "Hugging Face Read token (huggingface.co/settings/tokens), after pressing 'Agree' once on huggingface.co/neuphonic/neucodec: NeuCodec, the audio codec, is gated. Not needed when HF_TOKEN is set or you logged in with hf auth login.",
+                        "tooltip": "Hugging Face Read token (huggingface.co/settings/tokens), after pressing 'Agree' once on huggingface.co/neuphonic/neucodec: NeuCodec, the audio codec, is gated. Needed once: it is remembered in models/mova_tts. Not needed when HF_TOKEN is set or you logged in with hf auth login.",
                     },
                 ),
                 "device": (["auto", "cuda", "cpu"], {"default": "auto"}),
@@ -6528,8 +6538,10 @@ class ReaperMovaTTS:
             raise ValueError(
                 "REAPER Mova TTS needs a Hugging Face token.\n" + MOVA_ACCESS_HELP
             )
-        has_reference = reference_audio is not None and "waveform" in reference_audio
-        if voice == "reference" and not has_reference:
+        has_reference = voice == "reference"
+        if has_reference and (
+            reference_audio is None or "waveform" not in reference_audio
+        ):
             raise ValueError(
                 "REAPER Mova TTS: voice is 'reference' but no reference_audio is "
                 "connected. Connect REAPER Reference Input (or REAPER Input), or pick a "

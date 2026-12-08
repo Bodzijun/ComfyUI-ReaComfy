@@ -164,9 +164,9 @@ from your own checkout (`zonos3_home` / `zonos3_python` or `ZONOS3_HOME` /
 [mova-tts](https://github.com/MykhailoMS/mova-tts) (Mykhailo Mulesa; code and
 weights Apache-2.0), a NeuTTS-Air fine-tune on ~1460 hours of Ukrainian speech.
 Pick one of four ready voices (`tetiana`, `lada` female; `mykyta`, `oleksa`
-male) or connect a `reference_audio` (5–12 s of one speaker, no music or echo,
-for example the selected REAPER item) and type `reference_text`, exactly the
-words spoken in it, to clone that voice. Numbers, dates, units and Latin words
+male), or set `voice` to `reference`, connect a `reference_audio` (5–12 s of one
+speaker, no music or echo, for example the selected REAPER item) and type
+`reference_text`, exactly the words spoken in it, to clone that voice. Numbers, dates, units and Latin words
 are turned into Ukrainian words and stress is placed automatically; mark a
 stress yourself as `за+мок` or `за́мок`. Each line is generated separately
 (`split`) and joined with `gap_ms` of silence; `seed` 0 gives a new take every
@@ -179,7 +179,9 @@ off. Clone only voices you have permission to use.
 is a gated Hugging Face repo: sign in at huggingface.co, open that page and
 press *Agree and access repository* (approved at once), then create a *Read*
 token at <https://huggingface.co/settings/tokens> and paste it into `hf_token`.
-A token in `HF_TOKEN` or saved by `hf auth login` works too.
+The node remembers it (in `ComfyUI/models/mova_tts/hf/token`), so the field can
+be left empty afterwards. A token in `HF_TOKEN` or saved by `hf auth login`
+works too.
 
 Nothing else to install: the first run builds a private environment in
 `ComfyUI/models/mova_tts/` (Python 3.12, PyTorch, a prebuilt llama.cpp, CUDA
