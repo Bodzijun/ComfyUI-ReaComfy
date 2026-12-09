@@ -20,6 +20,7 @@ function show(node, text) {
   if (!widget) {
     widget = ComfyWidgets.STRING(node, WIDGET, ["STRING", { multiline: true }], app).widget;
     widget.serialize = false; // not an input: the property carries it
+    widget.options = { ...(widget.options || {}), serialize: false }; // not sent to the server either
     if (widget.inputEl) {
       widget.inputEl.readOnly = true;
       widget.inputEl.style.opacity = 0.75;
