@@ -705,13 +705,15 @@ def test_arrangement_becomes_one_style_line(nodes, tmp_path, monkeypatch):
     plan = "[Intro]\nGuitar\nsoft pad\nBass\n\n[Chorus]\nGuitar\nLead Synth\nStrings: Legato solo\nDrums: fill"
     monkeypatch.setattr(nodes, "request_data", lambda: {"arrangement_text": plan})
     node = nodes.ReaperTextInput()
-    (style,) = node.load(field="arrangement", prefix_text="downtempo, slow uplifting")
+    (style,) = node.load(field="arrangement", prefix_text="downtempo, slow uplifting")[
+        "result"
+    ]
     assert style == (
         "downtempo, slow uplifting, guitar, soft pad, bass, lead synth, "
         "strings legato solo, drums fill"
     )
     assert "\n" not in style and "[" not in style
-    (raw,) = node.load(field="arrangement_sections")
+    (raw,) = node.load(field="arrangement_sections")["result"]
     assert raw == plan
 
 
@@ -846,9 +848,9 @@ def test_arrangement_style_item_joins_the_prefix(nodes, monkeypatch):
             "arrangement_style": "lofi, soft vocal",
         },
     )
-    assert nodes.ReaperTextInput().load(field="arrangement", prefix_text="night,") == (
-        "night, lofi, soft vocal, piano",
-    )
+    assert nodes.ReaperTextInput().load(field="arrangement", prefix_text="night,")[
+        "result"
+    ] == ("night, lofi, soft vocal, piano",)
 
 
 def test_split_style_keeps_chord_progressions_apart(nodes):
@@ -882,3 +884,72 @@ def test_monophonic_skyline_never_overlaps(nodes):
     kept, _ = nodes.monophonic_skyline([(0, 10, 70), (2, 20, 60), (4, 12, 65)])
     assert kept == [[0, 10, 70], [10, 20, 60]]
 
+
+NATIVE_SCORE = "\n".join(
+    [
+        "X:1",
+        "T:",
+        "M:4/4",
+        "L:1/16",
+        "Q:1/4=126",
+        'V: Vocal clef=treble name="Vocal Melody" snm="Vocal"',
+        'V: Ins clef=treble name="Ins Melody" snm="Inst."',
+        "K:Em",
+        "% verse",
+        "V: Vocal",
+        '"Em"E4G4B4e4|z16|',
+        "V: Ins",
+        "Z|Z|",
+    ]
+)
+
+
+def test_native_abc_keeps_a_native_score(nodes):
+    assert nodes.native_abc(NATIVE_SCORE) == (NATIVE_SCORE, "")
+
+
+def test_native_abc_moves_the_title_out_of_the_header(nodes):
+    edited = NATIVE_SCORE.replace("T:", "T: She (Kingsmen Remix) Melody ", 1)
+    edited = edited.replace("L:1/16", "L: 1/16").replace("Q:1/4=126", "Q: 1/4 = 126")
+    edited = "\r\n".join(edited.split("\n")) + "\r\n\r\n"
+    edited = edited.replace("K:Em", "C: someone\r\nK:Em")
+    score, title = nodes.native_abc(edited)
+    assert score == NATIVE_SCORE
+    assert title == "She (Kingsmen Remix) Melody"
+
+
+def test_native_abc_adds_a_missing_title_line(nodes):
+    score, title = nodes.native_abc(NATIVE_SCORE.replace("T:\n", "", 1))
+    assert score == NATIVE_SCORE and title == ""
+
+
+def test_native_abc_leaves_other_text_alone(nodes):
+    assert nodes.native_abc("") == ("", "")
+    assert nodes.native_abc("[verse] la la") == ("[verse] la la", "")
+
+
+def test_split_style_knows_crash_and_lute(nodes):
+    parts = nodes.split_style("folk rock, female vocal, crash cymbals, lute, timpani")
+    assert parts["general"] == "folk rock, female vocal"
+    assert parts["instruments"] == ["crash cymbals", "lute", "timpani"]
+
+
+def test_text_input_keeps_what_reaper_sent_in_the_workflow(nodes, monkeypatch):
+    monkeypatch.setattr(
+        nodes, "request_data", lambda: {"lyrics_text": "[verse]\nla la"}
+    )
+    workflow = {"nodes": [{"id": 7, "properties": {}}, {"id": 8}]}
+    info = {"workflow": workflow}
+    out = nodes.ReaperTextInput().load(
+        field="lyrics", unique_id="7", extra_pnginfo=info
+    )
+    assert out["result"] == ("[verse]\nla la",)
+    assert out["ui"]["text"] == ["[verse]\nla la"]
+    assert workflow["nodes"][0]["properties"]["ReaComfy received"] == "[verse]\nla la"
+    assert workflow["extra"]["reacomfy_inputs"] == {"7:lyrics": "[verse]\nla la"}
+    assert "properties" not in workflow["nodes"][1]
+
+
+def test_remember_in_workflow_ignores_missing_metadata(nodes):
+    nodes.remember_in_workflow(None, "1", "text", "x")
+    nodes.remember_in_workflow({"workflow": None}, "1", "text", "x")

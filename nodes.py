@@ -182,6 +182,37 @@ def request_data() -> dict:
     )
 
 
+RECEIVED_PROPERTY = "ReaComfy received"
+
+
+def remember_in_workflow(extra_pnginfo, unique_id, name, text):
+    """Keep what REAPER sent inside the workflow ComfyUI saves with each result.
+
+    REAPER input nodes read their text from the REAPER request at run time, so
+    it is not part of the workflow by itself: a FLAC dropped back on ComfyUI
+    showed every setting but the style, lyrics or score the song was made from
+    (issue #15). The text goes into the node's properties (shown again by
+    web/reacomfy_received.js when the workflow is loaded) and under
+    workflow.extra.reacomfy_inputs, and save nodes embed that workflow.
+    """
+    if not isinstance(extra_pnginfo, dict):
+        return
+    workflow = extra_pnginfo.get("workflow")
+    if not isinstance(workflow, dict):
+        return
+    text = str(text or "")
+    key = f"{unique_id}:{name}" if unique_id is not None else str(name)
+    extra = workflow.setdefault("extra", {})
+    if isinstance(extra, dict):
+        extra.setdefault("reacomfy_inputs", {})[key] = text
+    for node in workflow.get("nodes") or []:
+        if isinstance(node, dict) and str(node.get("id")) == str(unique_id):
+            properties = node.setdefault("properties", {})
+            if isinstance(properties, dict):
+                properties[RECEIVED_PROPERTY] = text
+            break
+
+
 class ReaperInput:
     DESCRIPTION = "Loads the audio file prepared by REAPER. Inputs: optional refresh_token. Outputs: AUDIO and source_path."
 
@@ -2250,6 +2281,7 @@ class ReaperOutput:
                 pass
         payload = {
             "status": "complete",
+            "created": time.time(),
             "job_id": request_job_id,
             "outputs": outputs,
             "path": str(output),
@@ -2297,6 +2329,7 @@ class ReaperTextInput:
                 "prefix_text": ("STRING", {"multiline": True, "default": ""}),
                 "refresh_token": ("STRING", {"default": ""}),
             },
+            "hidden": {"unique_id": "UNIQUE_ID", "extra_pnginfo": "EXTRA_PNGINFO"},
         }
 
     RETURN_TYPES = ("STRING",)
@@ -2305,7 +2338,7 @@ class ReaperTextInput:
     CATEGORY = "REAPER AI/Inputs"
 
     @classmethod
-    def IS_CHANGED(cls, field="text", prefix_text="", refresh_token=""):
+    def IS_CHANGED(cls, field="text", prefix_text="", refresh_token="", **_hidden):
         """Invalidate ComfyUI's execution cache when REAPER publishes a new job."""
         candidates = []
         try:
@@ -2332,7 +2365,19 @@ class ReaperTextInput:
                     signature.append(str(path.stat().st_mtime_ns))
         return "|".join(signature)
 
-    def load(self, field="text", prefix_text="", refresh_token=""):
+    def load(
+        self,
+        field="text",
+        prefix_text="",
+        refresh_token="",
+        unique_id=None,
+        extra_pnginfo=None,
+    ):
+        (text,) = self._text(field, prefix_text)
+        remember_in_workflow(extra_pnginfo, unique_id, field, text)
+        return {"ui": {"text": [text]}, "result": (text,)}
+
+    def _text(self, field="text", prefix_text=""):
         data = request_data()
         field_map = {
             "lyrics": "lyrics_text",
@@ -2439,6 +2484,7 @@ class ReaperMidiToScore:
                 "instrument_tracks": ("STRING", {"default": "", "multiline": False}),
                 "refresh_token": ("STRING", {"default": ""}),
             },
+            "hidden": {"unique_id": "UNIQUE_ID", "extra_pnginfo": "EXTRA_PNGINFO"},
         }
 
     RETURN_TYPES = ("STRING",)
@@ -2460,6 +2506,28 @@ class ReaperMidiToScore:
         without_sections=True,
         instrument_tracks="",
         refresh_token="",
+        unique_id=None,
+        extra_pnginfo=None,
+    ):
+        (score,) = self._score(
+            mode,
+            vocal_track,
+            instrument_track,
+            score_abc,
+            without_sections,
+            instrument_tracks,
+        )
+        remember_in_workflow(extra_pnginfo, unique_id, "score_abc", score)
+        return {"ui": {"text": [score]}, "result": (score,)}
+
+    def _score(
+        self,
+        mode,
+        vocal_track,
+        instrument_track,
+        score_abc="",
+        without_sections=True,
+        instrument_tracks="",
     ):
         data = request_data()
         # Lyrics remain a separate REAPER Text Input output, but are still
@@ -2498,7 +2566,7 @@ class ReaperMidiToScore:
                 mode,
                 vocal_track,
                 instrument_track,
-                score_abc=score_abc,
+                score_abc=native_abc(score_abc)[0],
                 lyrics=lyrics_hint,
                 without_sections=without_sections,
             )
@@ -2509,6 +2577,64 @@ class ReaperMidiToScore:
             return (score_result,)
         finally:
             temp_path.unlink(missing_ok=True)
+
+
+YUE2_VOICE_LINES = {
+    "Vocal": 'V: Vocal clef=treble name="Vocal Melody" snm="Vocal"',
+    "Ins": 'V: Ins clef=treble name="Ins Melody" snm="Inst."',
+}
+
+
+def native_abc(text) -> tuple:
+    """Bring a hand-edited YuE2 score back to the exact header YuE2 reads.
+
+    YuE2 only reads its own two-voice ABC: 'X:1', a blank 'T:', then M:, L:,
+    Q:, the two V: definitions and K:, one per line. A title ('T: Song'),
+    stray spaces, CRLF line ends, blank lines or extra header fields such as
+    C: make it refuse the score. Returns (score, title); the title is kept
+    apart so it can name the result. Text that is not an X:1 score is
+    returned unchanged.
+    """
+    source = str(text or "").replace("\ufeff", "")
+    lines = [
+        line.rstrip()
+        for line in source.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    ]
+    lines = [line for line in lines if line.strip()]
+    if not lines or not re.fullmatch(r"X:\s*1", lines[0].strip()):
+        return str(text or ""), ""
+    title = ""
+    fields = {}
+    voices = {}
+    cursor = 1
+    while cursor < len(lines):
+        line = lines[cursor].strip()
+        match = re.match(r"^([A-Za-z]):\s*(.*)$", line)
+        if line.startswith("%"):
+            cursor += 1
+            continue
+        if not match:
+            break
+        name, value = match.group(1), match.group(2).strip()
+        cursor += 1
+        if name == "T":
+            title = title or value
+        elif name == "V":
+            voice = value.split()[0] if value.split() else ""
+            voices[voice] = YUE2_VOICE_LINES.get(voice, "V: " + value)
+        elif name in "MLQ":
+            fields[name] = re.sub(r"\s+", "", value)
+        elif name == "K":
+            fields["K"] = value
+            break
+    if "K" not in fields:
+        return str(text or ""), title
+    head = ["X:1", "T:"]
+    head += [f"{name}:{fields[name]}" for name in "MLQ" if name in fields]
+    head += [voices[name] for name in ("Vocal", "Ins") if name in voices]
+    head += [voice for name, voice in voices.items() if name not in ("Vocal", "Ins")]
+    head.append("K:" + fields["K"])
+    return "\n".join(head + lines[cursor:]), title
 
 
 class ReaperScoreOutput:
@@ -2543,9 +2669,12 @@ class ReaperScoreOutput:
             lyrics_path.write_text(str(lyrics), encoding="utf-8")
         midi_path = None
         midi_error = None
+        native, title = native_abc(score_abc)
+        if title and label in ("", "YuE2 score"):
+            label = title
         if export_midi and str(score_abc).strip():
             try:
-                if not str(score_abc).lstrip().startswith("X:1"):
+                if not native.startswith("X:1"):
                     raise ValueError(
                         "score_abc input is not YuE2 ABC (expected an X:1 header); connect YuE2 Generate Song's score_abc output"
                     )
@@ -2554,12 +2683,13 @@ class ReaperScoreOutput:
                 from yue2_comfy.midi.export import midi_of
 
                 midi_path = cache / f"reacomfy_score_{stamp}.mid"
-                midi_path.write_bytes(midi_of(str(score_abc)))
+                midi_path.write_bytes(midi_of(native))
             except Exception as error:
                 midi_error = str(error)
         manifest = cache / "reacomfy_score.json"
         payload = {
             "status": "complete",
+            "created": time.time(),
             "label": label,
             "abc_path": str(abc_path),
             "midi_path": str(midi_path) if midi_path else None,
@@ -2677,6 +2807,37 @@ STYLE_INSTRUMENT_WORDS = (
     "tr-808",
     "tr-909",
     "909",
+    "crash",
+    "ride",
+    "tom",
+    "toms",
+    "timpani",
+    "cajon",
+    "djembe",
+    "taiko",
+    "gong",
+    "triangle",
+    "cowbell",
+    "lute",
+    "oud",
+    "bouzouki",
+    "balalaika",
+    "zither",
+    "dulcimer",
+    "fiddle",
+    "piccolo",
+    "recorder",
+    "whistle",
+    "pipe",
+    "pipes",
+    "kalimba",
+    "steelpan",
+    "handpan",
+    "hammond",
+    "ocarina",
+    "shakuhachi",
+    "didgeridoo",
+    "trembita",
 )
 """Words that make a style term an instrument part (one track in the Arrangement folder)."""
 
@@ -3300,6 +3461,9 @@ class ReaperSongLayout:
                     "no bars, sections or chords to lay out. Paste a score into score_abc (for example from "
                     "YuE2 Transcribe), or sing the song again with a score."
                 )
+        # A score YuE2 remembers keeps whatever header it was sung from, a
+        # title in 'T:' included, which YuE2's own reader then refuses (issue #13).
+        score = native_abc(score)[0].strip()
         if not score:
             raise ValueError(
                 "No YuE2 score for this song: "
@@ -3440,6 +3604,7 @@ class ReaperMidiOutput:
         manifest = cache / "reacomfy_midi.json"
         payload = {
             "status": "complete",
+            "created": time.time(),
             "label": label,
             "midi_path": str(output),
             "notes_json": str(notes_output) if notes_output else None,
@@ -3484,7 +3649,12 @@ class ReaperVideoOutput:
         )
         shutil.copy2(str(source), str(output))
         manifest = cache / "reacomfy_video.json"
-        payload = {"status": "complete", "label": label, "video_path": str(output)}
+        payload = {
+            "status": "complete",
+            "created": time.time(),
+            "label": label,
+            "video_path": str(output),
+        }
         manifest.write_text(
             json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8"
         )
@@ -3614,6 +3784,7 @@ class ReaperTextOutput:
             json.dumps(
                 {
                     "status": "complete",
+                    "created": time.time(),
                     "mode": str(mode),
                     "track_name": str(track_name),
                     "label": str(label),
@@ -3719,6 +3890,7 @@ class ReaperChordsToABC:
                 )
             except ValueError:
                 return ("",)
+        score_abc = native_abc(score_abc)[0]
         if not str(chords or "").strip():
             return (str(score_abc),)
 
