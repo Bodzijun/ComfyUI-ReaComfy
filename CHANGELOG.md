@@ -4,6 +4,10 @@ All notable changes to ReaComfy are documented here.
 
 ## [0.6.9] - 2026-12-09
 
+### Added
+
+- REAPER Text Input and REAPER MIDI → YuE2 Score keep the text they received from REAPER (style, lyrics, chords, score) inside the workflow that ComfyUI saves with every result (issue #15). It shows on the node as "received from REAPER" after a run, and again when a saved FLAC or PNG is dropped back on ComfyUI, so a song can be traced back to what made it.
+
 ### Fixed
 
 - YuE2 scores edited by hand (issue #13): `REAPER Score Output` no longer refuses a score whose header has a title (`T: Song name`), stray spaces (`L: 1/16`, `T: `), Windows line ends, blank lines or extra fields such as `C:`. The header is put back the way YuE2 reads it before the MIDI export, and the title names the imported take. The same clean-up runs on `score_abc` in REAPER MIDI → YuE2 Score, REAPER Chords → ABC Merge and REAPER Song Layout. The saved `.abc` file keeps your text as written.

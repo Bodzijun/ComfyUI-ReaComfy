@@ -182,6 +182,37 @@ def request_data() -> dict:
     )
 
 
+RECEIVED_PROPERTY = "ReaComfy received"
+
+
+def remember_in_workflow(extra_pnginfo, unique_id, name, text):
+    """Keep what REAPER sent inside the workflow ComfyUI saves with each result.
+
+    REAPER input nodes read their text from the REAPER request at run time, so
+    it is not part of the workflow by itself: a FLAC dropped back on ComfyUI
+    showed every setting but the style, lyrics or score the song was made from
+    (issue #15). The text goes into the node's properties (shown again by
+    web/reacomfy_received.js when the workflow is loaded) and under
+    workflow.extra.reacomfy_inputs, and save nodes embed that workflow.
+    """
+    if not isinstance(extra_pnginfo, dict):
+        return
+    workflow = extra_pnginfo.get("workflow")
+    if not isinstance(workflow, dict):
+        return
+    text = str(text or "")
+    key = f"{unique_id}:{name}" if unique_id is not None else str(name)
+    extra = workflow.setdefault("extra", {})
+    if isinstance(extra, dict):
+        extra.setdefault("reacomfy_inputs", {})[key] = text
+    for node in workflow.get("nodes") or []:
+        if isinstance(node, dict) and str(node.get("id")) == str(unique_id):
+            properties = node.setdefault("properties", {})
+            if isinstance(properties, dict):
+                properties[RECEIVED_PROPERTY] = text
+            break
+
+
 class ReaperInput:
     DESCRIPTION = "Loads the audio file prepared by REAPER. Inputs: optional refresh_token. Outputs: AUDIO and source_path."
 
@@ -2297,6 +2328,7 @@ class ReaperTextInput:
                 "prefix_text": ("STRING", {"multiline": True, "default": ""}),
                 "refresh_token": ("STRING", {"default": ""}),
             },
+            "hidden": {"unique_id": "UNIQUE_ID", "extra_pnginfo": "EXTRA_PNGINFO"},
         }
 
     RETURN_TYPES = ("STRING",)
@@ -2305,7 +2337,7 @@ class ReaperTextInput:
     CATEGORY = "REAPER AI/Inputs"
 
     @classmethod
-    def IS_CHANGED(cls, field="text", prefix_text="", refresh_token=""):
+    def IS_CHANGED(cls, field="text", prefix_text="", refresh_token="", **_hidden):
         """Invalidate ComfyUI's execution cache when REAPER publishes a new job."""
         candidates = []
         try:
@@ -2332,7 +2364,19 @@ class ReaperTextInput:
                     signature.append(str(path.stat().st_mtime_ns))
         return "|".join(signature)
 
-    def load(self, field="text", prefix_text="", refresh_token=""):
+    def load(
+        self,
+        field="text",
+        prefix_text="",
+        refresh_token="",
+        unique_id=None,
+        extra_pnginfo=None,
+    ):
+        (text,) = self._text(field, prefix_text)
+        remember_in_workflow(extra_pnginfo, unique_id, field, text)
+        return {"ui": {"text": [text]}, "result": (text,)}
+
+    def _text(self, field="text", prefix_text=""):
         data = request_data()
         field_map = {
             "lyrics": "lyrics_text",
@@ -2439,6 +2483,7 @@ class ReaperMidiToScore:
                 "instrument_tracks": ("STRING", {"default": "", "multiline": False}),
                 "refresh_token": ("STRING", {"default": ""}),
             },
+            "hidden": {"unique_id": "UNIQUE_ID", "extra_pnginfo": "EXTRA_PNGINFO"},
         }
 
     RETURN_TYPES = ("STRING",)
@@ -2460,6 +2505,28 @@ class ReaperMidiToScore:
         without_sections=True,
         instrument_tracks="",
         refresh_token="",
+        unique_id=None,
+        extra_pnginfo=None,
+    ):
+        (score,) = self._score(
+            mode,
+            vocal_track,
+            instrument_track,
+            score_abc,
+            without_sections,
+            instrument_tracks,
+        )
+        remember_in_workflow(extra_pnginfo, unique_id, "score_abc", score)
+        return {"ui": {"text": [score]}, "result": (score,)}
+
+    def _score(
+        self,
+        mode,
+        vocal_track,
+        instrument_track,
+        score_abc="",
+        without_sections=True,
+        instrument_tracks="",
     ):
         data = request_data()
         # Lyrics remain a separate REAPER Text Input output, but are still
