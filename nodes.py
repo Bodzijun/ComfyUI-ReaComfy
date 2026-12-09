@@ -3966,6 +3966,97 @@ class ReaperChordsToABC:
         return ("\n".join(output),)
 
 
+YUE2_CHORD_QUALITIES = {
+    "": "", "maj": "", "major": "", "5": "", "add9": "", "add2": "", "2": "",
+    "m": "m", "min": "m", "-": "m", "minor": "m", "madd9": "m", "madd2": "m",
+    "7": "7", "dom7": "7", "9": "7", "11": "7", "13": "7", "7b9": "7", "7#9": "7",
+    "7#11": "7", "7b13": "7", "7b5": "7", "7#5": "7", "9sus4": "7sus4",
+    "maj7": "maj7", "ma7": "maj7", "major7": "maj7", "maj9": "maj7", "maj11": "maj7",
+    "maj13": "maj7", "maj7#11": "maj7", "δ": "maj7", "δ7": "maj7", "Δ": "maj7", "Δ7": "maj7",
+    "m7": "m7", "min7": "m7", "-7": "m7", "m9": "m7", "m11": "m7", "m13": "m7",
+    "min9": "m7", "min11": "m7",
+    "6": "6", "69": "6", "6/9": "6", "add6": "6",
+    "m6": "m6", "min6": "m6", "m69": "m6", "m6/9": "m6",
+    "sus2": "sus2", "sus4": "sus4", "sus": "sus4",
+    "7sus4": "7sus4", "7sus": "7sus4", "7sus2": "7sus4",
+    "m7b5": "m7b5", "m7-5": "m7b5", "min7b5": "m7b5", "ø": "m7b5", "ø7": "m7b5", "half-dim": "m7b5",
+    "dim": "dim", "o": "dim", "°": "dim", "min-5": "dim", "mb5": "dim",
+    "dim7": "dim7", "o7": "dim7", "°7": "dim7",
+    "aug": "aug", "+": "aug", "#5": "aug", "+5": "aug", "aug7": "aug", "+7": "aug",
+    "m(maj7)": "m(maj7)", "mmaj7": "m(maj7)", "minmaj7": "m(maj7)", "m(m7)": "m(maj7)",
+    "mm7": "m(maj7)", "-maj7": "m(maj7)", "m/maj7": "m(maj7)",
+}
+"""Chord spellings mapped onto the fifteen qualities YuE2's own scores use."""
+
+def yue2_chord(value):
+    """A chord symbol mapped onto YuE2's fifteen qualities, or None if it is not a chord.
+
+    The root and the bass keep the accidentals they were written with.
+    """
+    token = str(value or "").strip().strip('"[]{}<>;,|')
+    token = token.replace(":min", "m").replace(":maj", "").replace("6/9", "69")
+    found = re.fullmatch(r"([A-Ga-g])(##|bb|#|b)?([^/]*)(?:/([A-Ga-g])(##|bb|#|b)?)?", token)
+    if not found:
+        return None
+    letter, accidental, quality, bass, bass_accidental = found.groups()
+    quality = quality.strip()
+    if quality.startswith("(") and quality.endswith(")") and quality != "(maj7)":
+        quality = quality[1:-1]
+    # A capital M is major ('CM7'); a small one is minor ('Cm7', 'CmM7').
+    if quality.startswith("M") and not quality.startswith("Ma"):
+        quality = "maj" + quality[1:]
+    quality = quality.replace("M7", "maj7").replace("M9", "maj9")
+    quality = quality.lower().replace(" ", "")
+    if quality not in YUE2_CHORD_QUALITIES:
+        quality = quality.replace("(", "").replace(")", "")
+    if quality not in YUE2_CHORD_QUALITIES:
+        return None
+    chord = letter.upper() + (accidental or "") + YUE2_CHORD_QUALITIES[quality]
+    if bass:
+        chord += "/" + bass.upper() + (bass_accidental or "")
+    return chord
+
+
+YUE2_SECTION_NAMES = (
+    "intro", "verse", "pre-chorus", "chorus", "bridge", "interlude", "outro", "silence",
+)
+"""The section names YuE2's scores use, in '% verse' comment lines."""
+
+_SECTION_ALIASES = {
+    "prechorus": "pre-chorus", "pre chorus": "pre-chorus", "build": "pre-chorus",
+    "build-up": "pre-chorus", "buildup": "pre-chorus", "lift": "pre-chorus",
+    "hook": "chorus", "refrain": "chorus", "drop": "chorus", "post-chorus": "chorus",
+    "postchorus": "chorus",
+    "middle 8": "bridge", "middle eight": "bridge",
+    "solo": "interlude", "break": "interlude", "instrumental": "interlude",
+    "breakdown": "interlude", "inst": "interlude", "fill": "interlude",
+    "ending": "outro", "end": "outro", "coda": "outro", "fade": "outro", "tag": "outro",
+    "opening": "intro", "start": "intro",
+    "rest": "silence", "pause": "silence",
+}
+
+
+def yue2_section_name(name):
+    """A REAPER region name as one of the section names YuE2's scores use.
+
+    'Verse 2' -> 'verse', 'Pre Chorus' -> 'pre-chorus', 'Guitar Solo' ->
+    'interlude', 'Hook' -> 'chorus'. A name that matches none is kept, in
+    lower case, without its number.
+    """
+    clean = re.sub(r"[\s_]+", " ", str(name or "").strip().lower())
+    if clean in _SECTION_ALIASES:
+        return _SECTION_ALIASES[clean]
+    clean = re.sub(r"\s*(?:\d+|[ivx]+|[a-d])$", "", clean).strip(" -:.#")
+    if clean in YUE2_SECTION_NAMES:
+        return clean
+    if clean in _SECTION_ALIASES:
+        return _SECTION_ALIASES[clean]
+    for word in sorted(YUE2_SECTION_NAMES + tuple(_SECTION_ALIASES), key=len, reverse=True):
+        if re.search(r"(?<![a-z])" + re.escape(word) + r"(?![a-z])", clean):
+            return word if word in YUE2_SECTION_NAMES else _SECTION_ALIASES[word]
+    return clean or "verse"
+
+
 class ReaperChordsOnlyToABC:
     DESCRIPTION = "Builds a valid two-voice YuE2 ABC score from chords without MIDI. Inputs: chords (sectioned text, or timed seconds|Chord lines), optional bpm, key and chords_timed. With timed chords each bar gets the chord sounding at its time and sections start where the REAPER regions do; set bpm to the project tempo. Output: score_abc STRING."
     """Build a valid YuE2 two-voice ABC score from sectioned chord text alone."""
@@ -3988,20 +4079,15 @@ class ReaperChordsOnlyToABC:
 
     @staticmethod
     def _chord(value):
-        import re
+        """One chord symbol spelled the way YuE2's own scores write it, or None.
 
-        token = str(value).strip().strip('"[](){}<>;,|')
-        token = token.replace(":min", "m").replace(":maj", "")
-        token = re.sub(r"maj(?=\d|$)", "", token, flags=re.IGNORECASE)
-        token = re.sub(r"min(?=\d|$)", "m", token, flags=re.IGNORECASE)
-        if token.endswith("M"):
-            token = token[:-1]
-        if re.fullmatch(
-            r"[A-Ga-g](?:##|bb|#|b)?(?:m|dim|aug|sus2|sus4|add\d+|7|6|9|11|13)?(?:/[A-Ga-g](?:#|b)?)?",
-            token,
-        ):
-            return token[0].upper() + token[1:]
-        return None
+        YuE2's scores (SheetSage2 transcriptions) use fifteen chord qualities:
+        C Cm C7 Cmaj7 Cm7 C6 Cm6 Csus2 Csus4 C7sus4 Cm7b5 Cdim Cdim7 Caug
+        Cm(maj7), with an optional /bass. Other spellings are mapped onto
+        them ('Cmin7' -> 'Cm7', 'CM7' -> 'Cmaj7', 'C9' -> 'C7'); a token that
+        is not a chord at all ('Chorus') gives None.
+        """
+        return yue2_chord(value)
 
     @staticmethod
     def _timed(text):
@@ -4066,7 +4152,7 @@ class ReaperChordsOnlyToABC:
         ]
         output = list(header)
         for name, values in sections:
-            output.append("% " + name.lower())
+            output.append("% " + yue2_section_name(name))
             for offset in range(0, len(values), 4):
                 group = values[offset : offset + 4]
                 output.append("V: Vocal")
@@ -4131,7 +4217,7 @@ class ReaperChordsOnlyToABC:
         for (first, name), end in zip(starts, bounds):
             if end <= first:
                 continue
-            output.append("% " + name.lower())
+            output.append("% " + yue2_section_name(name))
             for offset in range(first, end, 4):
                 bars = range(offset, min(offset + 4, end))
                 output.append("V: Vocal")

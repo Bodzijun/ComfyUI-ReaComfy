@@ -2,6 +2,17 @@
 
 All notable changes to ReaComfy are documented here.
 
+## [0.6.10] - 2026-12-10
+
+### Fixed
+
+- `REAPER Chords → ABC` and `REAPER Chords → ABC Merge` dropped seventh chords and others YuE2 knows (`Am7`, `Bm7b5`, `C7sus4`, `Cm6`, `Cdim7`, `Cm(maj7)`) and turned `Cmaj7` into `C7`, a different chord. Chord names are now mapped onto the fifteen qualities YuE2's own scores use; extensions go to the nearest one (`Fmaj9` → `Fmaj7`, `G9` → `G7`, `Cadd9` → `C`).
+
+### Changed
+
+- Region names become the section names YuE2's scores use (`% verse`, `% pre-chorus`, `% interlude` ...) instead of `% verse 2` or `% guitar solo`.
+- The YuE2 song template's note and the README say how to run Ruach Studio's YuE2-RS-FTW-4.6B with pytraveler's pack (YuE2 Options → checkpoint), its recommended settings and its style order.
+
 ## [0.6.9] - 2026-12-09
 
 ### Added
