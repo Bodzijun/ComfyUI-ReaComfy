@@ -953,3 +953,40 @@ def test_text_input_keeps_what_reaper_sent_in_the_workflow(nodes, monkeypatch):
 def test_remember_in_workflow_ignores_missing_metadata(nodes):
     nodes.remember_in_workflow(None, "1", "text", "x")
     nodes.remember_in_workflow({"workflow": None}, "1", "text", "x")
+
+
+def test_chords_use_yue2_qualities(nodes):
+    chord = nodes.yue2_chord
+    # The fifteen qualities YuE2's scores use pass through unchanged.
+    for name in ("C", "Cm", "C7", "Cmaj7", "Cm7", "C6", "Cm6", "Csus2", "Csus4",
+                 "C7sus4", "Cm7b5", "Cdim", "Cdim7", "Caug", "Cm(maj7)", "D/F#"):
+        assert chord(name) == name
+    # Other spellings map onto them; a maj7 is never read as a dominant 7th.
+    assert chord("CM7") == "Cmaj7"
+    assert chord("Fmaj9") == "Fmaj7"
+    assert chord("Amin7") == "Am7"
+    assert chord("G9") == "G7"
+    assert chord("Cadd9") == "C"
+    assert chord("G6/9") == "G6"
+    assert chord("CmM7") == "Cm(maj7)"
+    assert chord("Bø") == "Bm7b5"
+    assert chord("EbM") == "Eb"
+    assert chord("Chorus") is None and chord("Verse") is None
+
+
+def test_chord_only_keeps_sevenths_and_names_sections_like_yue2(nodes):
+    (score,) = nodes.ReaperChordsOnlyToABC().build(
+        "[Verse 2] Am7 Cmaj7\n[Guitar Solo] Bm7b5 E7\n[Pre Chorus] Dm7", bpm=90
+    )
+    assert '"Am7"z16|"Cmaj7"z16|' in score
+    assert '"Bm7b5"z16|"E7"z16|' in score
+    assert "% verse\n" in score and "% interlude\n" in score and "% pre-chorus\n" in score
+
+
+def test_section_names(nodes):
+    name = nodes.yue2_section_name
+    assert name("Verse 3") == "verse"
+    assert name("Chorus B") == "chorus"
+    assert name("Hook") == "chorus"
+    assert name("Middle 8") == "bridge"
+    assert name("Outro") == "outro"

@@ -6,7 +6,7 @@ write ``reaper_to_comfy.json`` with an input path; REAPER Output writes a
 ``comfy_to_reaper.json`` manifest and an audio file for the import action.
 """
 
-__version__ = "0.6.9"
+__version__ = "0.6.10"
 
 # web/reacomfy_received.js shows the text REAPER input nodes received.
 WEB_DIRECTORY = "./web"

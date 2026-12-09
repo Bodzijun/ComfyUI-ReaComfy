@@ -1,4 +1,4 @@
-# ComfyUI-ReaComfy — REAPER Bridge nodes (ReaComfy 0.6.9)
+# ComfyUI-ReaComfy — REAPER Bridge nodes (ReaComfy 0.6.10)
 
 ComfyUI custom nodes that exchange audio, MIDI, text and video with the active
 REAPER project. They are the ComfyUI half of
@@ -207,6 +207,29 @@ case: what you export from REAPER decides the scenario. Lyrics and chords
 give a chord-only score on your bars and regions; a MIDI melody is sung with
 the lyrics laid along it; with neither, YuE2 writes its own score; with no
 lyrics it is an instrumental.
+
+**Chords and sections the way YuE2 writes them.** YuE2's own scores use fifteen
+chord qualities (`C Cm C7 Cmaj7 Cm7 C6 Cm6 Csus2 Csus4 C7sus4 Cm7b5 Cdim Cdim7
+Caug Cm(maj7)`, with an optional `/bass`) and eight section names (`intro, verse,
+pre-chorus, chorus, bridge, interlude, outro, silence`). `REAPER Chords → ABC`
+and `REAPER Chords → ABC Merge` map REAPER chord names onto those qualities
+(`CM7` → `Cmaj7`, `Fmaj9` → `Fmaj7`, `G9` → `G7`, `Cadd9` → `C`) and region names
+onto those sections (`Verse 2` → `verse`, `Guitar Solo` → `interlude`, `Hook` →
+`chorus`, `Middle 8` → `bridge`).
+
+**YuE2-RS-FTW-4.6B.** Ruach Studio's deeper YuE2
+([goldhub/YuE2-RS-FTW-4.6B](https://huggingface.co/goldhub/YuE2-RS-FTW-4.6B))
+runs in the same graph with pytraveler's pack, no ComfyUI patch needed: put
+`comfyui/yue2_rs_ftw_4.6b_bf16.safetensors` (or the int8 file) in
+`ComfyUI/models/checkpoints`, refresh, pick it in **YuE2 Options → checkpoint**,
+keep `vae` at `standard` and leave LoRA out. Its authors' preset: score
+temperature 0.98, top-p 0.95, top-k 50, repetition 1.005; music tokens
+temperature 0.92, top-p 0.95, top-k 100, repetition 1.3; 48 ODE steps. Write
+the style in the order it was trained on: language, genre, voice and
+instruments, mood, BPM (`Ukrainian, folk pop, female voice, bandura and frame
+drum, melancholic, 84 BPM`); the words it knows are listed in its
+[vocabulary](https://huggingface.co/goldhub/YuE2-RS-FTW-4.6B/blob/main/dictionary/FTW-VOCABULARY.md).
+The weights are CC BY-NC-SA 4.0 (non-commercial).
 
 **Bring a finished YuE2 song back into REAPER.** `REAPER Song Layout (YuE2 song → REAPER)`
 (`example_workflows/reaper_yue2_song_to_reaper.json`) takes the song's audio: Load
