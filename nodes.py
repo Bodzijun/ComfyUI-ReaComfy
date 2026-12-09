@@ -2281,6 +2281,7 @@ class ReaperOutput:
                 pass
         payload = {
             "status": "complete",
+            "created": time.time(),
             "job_id": request_job_id,
             "outputs": outputs,
             "path": str(output),
@@ -2688,6 +2689,7 @@ class ReaperScoreOutput:
         manifest = cache / "reacomfy_score.json"
         payload = {
             "status": "complete",
+            "created": time.time(),
             "label": label,
             "abc_path": str(abc_path),
             "midi_path": str(midi_path) if midi_path else None,
@@ -3602,6 +3604,7 @@ class ReaperMidiOutput:
         manifest = cache / "reacomfy_midi.json"
         payload = {
             "status": "complete",
+            "created": time.time(),
             "label": label,
             "midi_path": str(output),
             "notes_json": str(notes_output) if notes_output else None,
@@ -3646,7 +3649,12 @@ class ReaperVideoOutput:
         )
         shutil.copy2(str(source), str(output))
         manifest = cache / "reacomfy_video.json"
-        payload = {"status": "complete", "label": label, "video_path": str(output)}
+        payload = {
+            "status": "complete",
+            "created": time.time(),
+            "label": label,
+            "video_path": str(output),
+        }
         manifest.write_text(
             json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8"
         )
@@ -3776,6 +3784,7 @@ class ReaperTextOutput:
             json.dumps(
                 {
                     "status": "complete",
+                    "created": time.time(),
                     "mode": str(mode),
                     "track_name": str(track_name),
                     "label": str(label),
